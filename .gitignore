@@ -1,0 +1,11 @@
+# Cinch build output: interfaces, packed archives, LLVM IR, executables.
+build/
+*.ll
+/main
+
+# The demo's output file, and any Arrow files brought in to test against.
+*.arrow
+
+# Editor litter (vim swap files of every letter, not only .swp).
+.*.sw?
+*~
