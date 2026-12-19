@@ -9,3 +9,10 @@ build/
 # Editor litter (vim swap files of every letter, not only .swp).
 .*.sw?
 *~
+
+# A run's leavings: deploy and check logs (scratch/README.md says what goes here).
+/scratch/*
+!/scratch/README.md
+
+# Python caches of infra/'s scripts.
+__pycache__/
