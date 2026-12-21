@@ -6,7 +6,8 @@ description = "Build a multi-module Cinch program with the self-hosted Stage 3 c
 publish = false
 
 # Upstream's bootstrap crate (pure std, no dependencies) from the Stage 3 tree infra/stage3.py
-# builds on the VM: work/cinch-stage3, beside work/tree where this crate is shipped.
-# Licence: none, as Cinch has none yet (README, "Licence").
+# builds on the VM: work/cinch-stage3, beside work/tree where this crate is shipped
+# (`program --patched` points a copy at work/cinch-stage3-up). Licence: Apache-2.0 WITH
+# LLVM-exception, Cinch's since main 65ea4eeaa; this crate's own is still to choose (README).
 [dependencies]
 cinch-bootstrap = { path = "../../cinch-stage3/tools/cinch-bootstrap" }

@@ -193,6 +193,8 @@ fn build(a: &Args) -> Result<PathBuf, String> {
 fn main() {
     let a = parse_args();
     let exe = build(&a).unwrap_or_else(|e| {
+        // module_build names the entry `Main.cinch`; a diagnostic points at its real file.
+        let e = e.replace("(in Main.cinch:", &format!("(in {}:", a.entry.display()));
         eprintln!("cinch-project: {e}");
         process::exit(1)
     });
