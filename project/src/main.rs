@@ -12,12 +12,14 @@
 //! the program, as upstream's `stdlib_closure` does for the compiler's own build.
 //! It goes when upstream ships a project build for Stage 3.
 //!
-//!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] ENTRY [--run [-- ARGS...]]
+//!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... ENTRY [--run [-- ARGS...]]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
 //! `base.cpk`, and the library object and runtime archive its `base-objects.json` names.
 //! The executable is written to `OUT/<entry stem>`; with `--run` it is run from the current
-//! directory and this exits with its status.
+//! directory and this exits with its status. Each `--link` argument is handed to the link
+//! as it is, after the program's objects: a static library a foreign import needs, as the
+//! seed's `--native-object` takes one.
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
     json,
@@ -42,18 +44,19 @@ struct Args {
     opt: usize,
     jobs: usize,
     run: bool,
+    link: Vec<String>,
     program_args: Vec<String>,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
 fn parse_args() -> Args {
     let mut words = env::args().skip(1);
     let (mut stage, mut root, mut out, mut entry) = (None, None, None, None);
-    let (mut opt, mut jobs, mut run, mut program_args) = (2, 3, false, vec![]);
+    let (mut opt, mut jobs, mut run, mut link, mut program_args) = (2, 3, false, vec![], vec![]);
     while let Some(w) = words.next() {
         let mut value = || words.next().unwrap_or_else(|| usage());
         match w.as_str() {
@@ -63,6 +66,7 @@ fn parse_args() -> Args {
             "--opt" => opt = value().parse().unwrap_or_else(|_| usage()),
             "--jobs" => jobs = value().parse().unwrap_or_else(|_| usage()),
             "--run" => run = true,
+            "--link" => link.push(value()),
             "--" => program_args = words.by_ref().collect(),
             _ if w.starts_with('-') || entry.is_some() => usage(),
             _ => entry = Some(PathBuf::from(w)),
@@ -70,7 +74,7 @@ fn parse_args() -> Args {
     }
     match (stage, root, out, entry) {
         (Some(stage), Some(root), Some(out), Some(entry)) => {
-            Args { stage, root, out, entry, opt, jobs, run, program_args }
+            Args { stage, root, out, entry, opt, jobs, run, link, program_args }
         }
         _ => usage(),
     }
@@ -174,7 +178,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
             compare_main_ir: None,
             target_triple: None,
             skip_link: false,
-            link_flags: vec![],
+            link_flags: a.link.clone(),
         },
     )?;
     let exe = out.join(stem);
