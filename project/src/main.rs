@@ -12,14 +12,23 @@
 //! the program, as upstream's `stdlib_closure` does for the compiler's own build.
 //! It goes when upstream ships a project build for Stage 3.
 //!
-//!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... ENTRY [--run [-- ARGS...]]
+//!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
+//!                   [--clang-flag ARG]... [--keep] [--no-scalar-imports] ENTRY [--run [-- ARGS...]]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
 //! `base.cpk`, and the library object and runtime archive its `base-objects.json` names.
 //! The executable is written to `OUT/<entry stem>`; with `--run` it is run from the current
 //! directory and this exits with its status. Each `--link` argument is handed to the link
 //! as it is, after the program's objects: a static library a foreign import needs, as the
-//! seed's `--native-object` takes one.
+//! seed's `--native-object` takes one. Each `--clang-flag` is handed to clang when it
+//! compiles a module's IR to an object (`-flto=thin`, say, with the link flags ThinLTO needs).
+//! `--keep` leaves each module's work, its LLVM IR (`unit.ll`) among it, under `OUT/pass`.
+//!
+//! Built with the `scalar-imports` feature, a build at `--opt` 1 or more gives LLVM the
+//! standard library's scalar implementations (a primitive such as `wrapping-add-i64`, a
+//! wrapper of one) at each call site, so they inline into the program as they would into
+//! one module; the library object still provides every symbol. `--no-scalar-imports` calls
+//! them in the object instead, to measure the difference.
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
     json,
@@ -45,11 +54,15 @@ struct Args {
     jobs: usize,
     run: bool,
     link: Vec<String>,
+    clang_flag: Vec<String>,
+    keep: bool,
+    #[cfg_attr(not(feature = "scalar-imports"), allow(dead_code))]
+    scalar_imports: bool,
     program_args: Vec<String>,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-scalar-imports] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -57,6 +70,9 @@ fn parse_args() -> Args {
     let mut words = env::args().skip(1);
     let (mut stage, mut root, mut out, mut entry) = (None, None, None, None);
     let (mut opt, mut jobs, mut run, mut link, mut program_args) = (2, 3, false, vec![], vec![]);
+    let mut clang_flag = vec![];
+    let mut keep = false;
+    let mut scalar_imports = true;
     while let Some(w) = words.next() {
         let mut value = || words.next().unwrap_or_else(|| usage());
         match w.as_str() {
@@ -67,6 +83,9 @@ fn parse_args() -> Args {
             "--jobs" => jobs = value().parse().unwrap_or_else(|_| usage()),
             "--run" => run = true,
             "--link" => link.push(value()),
+            "--clang-flag" => clang_flag.push(value()),
+            "--keep" => keep = true,
+            "--no-scalar-imports" => scalar_imports = false,
             "--" => program_args = words.by_ref().collect(),
             _ if w.starts_with('-') || entry.is_some() => usage(),
             _ => entry = Some(PathBuf::from(w)),
@@ -74,7 +93,7 @@ fn parse_args() -> Args {
     }
     match (stage, root, out, entry) {
         (Some(stage), Some(root), Some(out), Some(entry)) => {
-            Args { stage, root, out, entry, opt, jobs, run, link, program_args }
+            Args { stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, scalar_imports, program_args }
         }
         _ => usage(),
     }
@@ -146,6 +165,8 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     let clang = env::var("CINCH_CLANG").unwrap_or_else(|_| "clang".into());
     let (target, object, runtime) = base_inputs(&stage)?;
     let base = Base::from_files(&target, &stage.join("base.cpk"), &object, &runtime, &out.join("base"), &clang)?;
+    #[cfg(feature = "scalar-imports")]
+    let base = if a.opt > 0 && a.scalar_imports { base.import_scalars(&clang)? } else { base };
     let base_names = base_modules(&stage.join("base.cpk"))?;
     let stdlib = stage.join("../../../packages/stdlib");
     let files = project_files(&root, &stdlib, &base_names, &entry)?;
@@ -167,10 +188,10 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         &PassOptions {
             jobs: a.jobs,
             opt: a.opt,
-            keep: false,
+            keep: a.keep,
             publish_interfaces: false,
             clang,
-            clang_flags: vec![],
+            clang_flags: a.clang_flag.clone(),
             output_bin: None,
             extra_roots: vec![],
             prebuilt_stage: None,

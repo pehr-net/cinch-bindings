@@ -11,3 +11,9 @@ publish = false
 # LLVM-exception, Cinch's since main 65ea4eeaa; this crate's own is still to choose (README).
 [dependencies]
 cinch-bootstrap = { path = "../../cinch-stage3/tools/cinch-bootstrap" }
+
+# `scalar-imports`: an optimised build gives LLVM the standard library's scalar
+# implementations at each call site, through `Base::import_scalars`, which only a crate with
+# cinch-arrow's patch `upstream/stage3/0011` has; `program --patched` turns it on.
+[features]
+scalar-imports = []
