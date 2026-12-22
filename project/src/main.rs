@@ -13,7 +13,8 @@
 //! It goes when upstream ships a project build for Stage 3.
 //!
 //!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
-//!                   [--clang-flag ARG]... [--keep] [--no-scalar-imports] ENTRY [--run [-- ARGS...]]
+//!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] ENTRY
+//!                   [--run [-- ARGS...]]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
 //! `base.cpk`, and the library object and runtime archive its `base-objects.json` names.
@@ -29,6 +30,12 @@
 //! wrapper of one) at each call site, so they inline into the program as they would into
 //! one module; the library object still provides every symbol. `--no-scalar-imports` calls
 //! them in the object instead, to measure the difference.
+//!
+//! At `--opt` 2 or more the program's modules are compiled to ThinLTO bitcode and linked by
+//! lld with LLVM's cross-module import and inline limits raised to 2000 (`LTO_COMPILE`,
+//! `LTO_LINK`), so a small function one module exports inlines into its callers as it would
+//! inside one module. Stage 3 compiles a module at a time and otherwise leaves every call
+//! between a program's modules out of line. `--no-lto` links plain objects, to measure.
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
     json,
@@ -56,13 +63,14 @@ struct Args {
     link: Vec<String>,
     clang_flag: Vec<String>,
     keep: bool,
+    lto: bool,
     #[cfg_attr(not(feature = "scalar-imports"), allow(dead_code))]
     scalar_imports: bool,
     program_args: Vec<String>,
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-scalar-imports] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -72,6 +80,7 @@ fn parse_args() -> Args {
     let (mut opt, mut jobs, mut run, mut link, mut program_args) = (2, 3, false, vec![], vec![]);
     let mut clang_flag = vec![];
     let mut keep = false;
+    let mut lto = true;
     let mut scalar_imports = true;
     while let Some(w) = words.next() {
         let mut value = || words.next().unwrap_or_else(|| usage());
@@ -85,6 +94,7 @@ fn parse_args() -> Args {
             "--link" => link.push(value()),
             "--clang-flag" => clang_flag.push(value()),
             "--keep" => keep = true,
+            "--no-lto" => lto = false,
             "--no-scalar-imports" => scalar_imports = false,
             "--" => program_args = words.by_ref().collect(),
             _ if w.starts_with('-') || entry.is_some() => usage(),
@@ -93,7 +103,7 @@ fn parse_args() -> Args {
     }
     match (stage, root, out, entry) {
         (Some(stage), Some(root), Some(out), Some(entry)) => {
-            Args { stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, scalar_imports, program_args }
+            Args { stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, program_args }
         }
         _ => usage(),
     }
@@ -157,6 +167,20 @@ fn base_inputs(stage: &Path) -> Result<(String, PathBuf, PathBuf), String> {
     Ok((field("target")?, field("object")?.into(), field("runtime_archive")?.into()))
 }
 
+/// Clang flags and link flags for a ThinLTO build. LLVM's default limits (an import of 100
+/// instructions, an inline threshold of 225) leave a reader's bounds-checked load, cold paths
+/// and all, as a call; at 2000 cinch-flatbuffers' reader bench runs in 0.06 s against 0.13 s,
+/// with the same build time and a binary 0.5% larger. The library object is not
+/// position-independent, so the program links `-no-pie`.
+const LTO_COMPILE: &[&str] = &["-flto=thin"];
+const LTO_LINK: &[&str] = &[
+    "-flto=thin",
+    "-fuse-ld=lld",
+    "-no-pie",
+    "-Wl,-mllvm,-import-instr-limit=2000",
+    "-Wl,-mllvm,-inline-threshold=2000",
+];
+
 fn build(a: &Args) -> Result<PathBuf, String> {
     let abs = |p: &Path| p.canonicalize().map_err(|e| format!("{}: {e}", p.display()));
     let (stage, root, entry) = (abs(&a.stage)?, abs(&a.root)?, abs(&a.entry)?);
@@ -175,6 +199,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     let shared = bootstrap::resolve_shared_cache();
     let cache = ObjectCache::new(shared.as_deref().unwrap_or(&out).join("shard-cache"), &clang)?;
     let stem = entry.file_stem().and_then(|s| s.to_str()).unwrap_or("main");
+    let lto = (a.lto && a.opt >= 2).then(|| a.opt.min(3));
     let started = Instant::now();
     let pass = module_build::run_pass(
         &BootstrapContext::from_env(),
@@ -191,7 +216,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
             keep: a.keep,
             publish_interfaces: false,
             clang,
-            clang_flags: a.clang_flag.clone(),
+            clang_flags: lto.iter().flat_map(|_| LTO_COMPILE.iter().map(|f| f.to_string())).chain(a.clang_flag.iter().cloned()).collect(),
             output_bin: None,
             extra_roots: vec![],
             prebuilt_stage: None,
@@ -199,7 +224,11 @@ fn build(a: &Args) -> Result<PathBuf, String> {
             compare_main_ir: None,
             target_triple: None,
             skip_link: false,
-            link_flags: a.link.clone(),
+            link_flags: lto
+                .iter()
+                .flat_map(|level| LTO_LINK.iter().map(|f| f.to_string()).chain([format!("-O{level}")]))
+                .chain(a.link.iter().cloned())
+                .collect(),
         },
     )?;
     let exe = out.join(stem);
