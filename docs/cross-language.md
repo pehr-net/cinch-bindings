@@ -92,8 +92,8 @@ ctypes binds a function from data at import. Rust does: a function a caller name
 a procedural macro, part of the driver, that reads the manifest and builds the items inside
 the compiler each time the crate compiles. Nothing is written to a file, kept or committed,
 and nothing can drift, since every compile reads the manifest again; serde's derive works
-the same way. It is still code built from data, the thing "configure; never generate code"
-guards against, so it is **Pehr's to rule on** before it is relied on:
+the same way. It is code built from data, which "configure; never generate code" guards
+against, so it is held as a named exception (below, "The macro"):
 
 - *The step*: binding named Rust functions to a library's exports.
 - *The evidence*: Rust cannot name a function from data at run time. The alternatives are an
@@ -101,10 +101,26 @@ guards against, so it is **Pehr's to rule on** before it is relied on:
   script writing a `.rs` into `OUT_DIR` for `include!`, a source file on disk nobody owns.
 - *What it buys*: `cinch_arrow::sum(path)` with a safe signature and the Cinch type as its
   documentation, from the declaration alone.
-- *The narrowest exception*: one fixed macro (`project/rust/exports`), expanding only the
-  program's own export declarations, at compile time, never written out. If it is refused,
-  the fallback within the rule is a generic call (`cinch_arrow::call("sum", ...)`), which
-  is not what a Rust user calls convenient.
+- *The exception*: one fixed macro (`project/rust/exports`), expanding only the program's
+  own export declarations, at compile time, never written out. The fallback within the rule
+  is a generic call (`cinch_arrow::call("sum", ...)`), described in the macro's own comment.
+
+## The macro
+
+Pehr allowed it on 2026-12-23: **a procedural macro may expand a program's own foreign
+declarations, inside the compiler, with nothing written to disk.** Two macros hold the
+exception, `project/rust/exports` (the rust route's `library!()`) and
+`project/route/macros` (the crates and pypi routes' `imports!()`). It does not cover a macro
+that reads anything else, a build script writing a `.rs` for `include!`, or source kept or
+committed. It holds because the reasons behind "never generate code" need a copy someone owns:
+expansion leaves none, so nothing drifts, a fix reaches every program at its next build, and
+the declaration is the knob. Its cost is errors that are harder to place: a macro's error is
+a `compile_error!` naming the manifest or the import line it read, not yet the declaration's
+file and line in the Cinch source, which is the next thing to give it.
+
+Each macro's opening comment describes the generic fallback within the rule, should the
+exception be withdrawn: a call by name for the rust and pypi routes, and for crates only a
+fixed registry, since Rust has no reflection.
 
 ## The routes' status
 
@@ -145,10 +161,9 @@ per-import part when the build runs, from the program's declarations handed over
 a procedural macro reads them and expands to one instantiation of a fixed macro each,
 inside rustc, as `#[derive]` does. No file of source is written, kept or owned, so nothing
 can drift from its generator, and a fix to the route reaches every program at its next
-build. The program's crates manifest is configuration (the crates, their pins). This is the
-line drawn: if expansion inside the compiler counts as generating code, the narrowest
-exception is exactly this one, a procedural macro over the declarations, with nothing
-written to disk; a generator that wrote a `.rs` shim per program would buy nothing more.
+build. The program's crates manifest is configuration (the crates, their pins). Expansion
+inside the compiler is held as the exception below ("The macro"); a generator that wrote a
+`.rs` shim per program would buy nothing more.
 The Python half needs no instantiation at all in principle (a call by name is data); it
 shares the Rust half's per-import symbol, since Stage 3 calls a foreign import by symbol.
 

@@ -13,6 +13,17 @@
 //! names, the types) or `python_import!` (the symbol, the dotted name after `py:`, the
 //! types). The tokens are built here from those fields; everything the import does is in
 //! cinch-route's fixed macros and traits.
+//!
+//! This macro is the one exception to "configure; never generate code" the crates and pypi
+//! routes hold (cinch-arrow's docs/cross-language.md, "The macro"): it expands only the
+//! program's own import declarations, inside the compiler, and nothing is written out. The
+//! fallback within the rule differs by route. For pypi it is complete: one fixed bridge
+//! function, `py_call(dotted name, args)`, resolves the name with getattr when it runs and
+//! converts by the declared shape, and the Cinch program declares that one import instead of
+//! one per Python function. For crates there is no full fallback, since Rust names a function
+//! only in compiled tokens and has no reflection: the bridge can offer only a fixed registry of
+//! functions compiled into it, so a crate function outside the registry needs a hand-written
+//! shim again, which is what this route replaces.
 
 use proc_macro::{Delimiter, Group, Ident, Literal, Punct, Spacing, Span, TokenStream, TokenTree};
 

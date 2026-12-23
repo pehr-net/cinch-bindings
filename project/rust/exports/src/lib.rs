@@ -11,6 +11,17 @@
 //! (cinch-arrow's project/README.md, "Library mode", the rule a caller keeps). An export with a
 //! bare pointer argument is an `unsafe fn`, the caller vouching for the pointer; one whose
 //! types no route passes yet is left out, and the manifest names it.
+//!
+//! This macro is the one exception to "configure; never generate code" the rust route holds
+//! (cinch-arrow's docs/cross-language.md, "The macro"): it expands only the library's own export
+//! declarations, inside the compiler, and nothing is written out. The fallback within the rule,
+//! should the exception be withdrawn or a build refuse proc macros, is one fixed function in
+//! the crate root, `call(name, args: &[Arg]) -> Result<Value, CallError>`, that finds the export
+//! in the manifest at run time, checks the argument count and kinds against it, and calls the
+//! symbol through a fixed set of C signatures (bytes to i64, i64s to i64 and the like), with an
+//! export of any other shape refused by name. What it gives up: a misspelt name or a wrong
+//! argument is a run-time error rather than a compile error, an editor offers no completion or
+//! signature, and every call wraps and unwraps `Arg` and `Value`.
 use proc_macro::TokenStream;
 use proc_macro2::{Ident, Span, TokenStream as Tokens};
 use quote::quote;
