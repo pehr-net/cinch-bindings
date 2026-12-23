@@ -14,6 +14,7 @@ cinch-project ... --lib static ENTRY   # OUT/lib<stem>.a
 cinch-project ... --route rust ENTRY   # the static library, for a crate (Routes, below)
 cinch-project ... --route python ENTRY # the shared library, as OUT/wheels/<stem>-0.0.0-py3-none-linux_x86_64.whl
 cinch-project ... --route all ENTRY    # both
+cinch-project ... --make-pypi DIR --make-cargo DIR ENTRY   # packages for PyPI and crates.io (below)
 ```
 
 The entry declares `foreign export ccall "symbol" name: Type` for each function a caller
@@ -156,6 +157,146 @@ exist only inside the compiler: no source file is written, kept or committed.
 
 `bench/embed-rust` and `bench/embed-python.py` are each route's first user, and
 `python3 infra/stage3.py embed --patched` builds and runs both on the VM.
+
+## Publishing to PyPI and crates.io
+
+The routes above serve a user who builds beside the Cinch tree. `--make-pypi` and
+`--make-cargo` serve one who installs from PyPI or crates.io and has no Cinch compiler:
+from the same entry, each lays the library out as a project its ecosystem accepts, with the
+library prebuilt inside it. Either or both, in one build:
+
+```bash
+cinch-project --stage DIR --root . --out OUT --opt 2 \
+  --make-pypi publish/pypi --make-cargo publish/cargo cinch-arrow.cinch
+```
+
+The entry is a library's (exports, no `main`), so the build writes no executable. Nothing in
+either tree is written per library by hand: the metadata is configuration, every other file
+is the driver's own, copied, and the trees are output, replaced whole by the next build (a
+DIR holding a file the driver did not write is refused). Each file the driver writes carries
+`DO NOT CHANGE` where its format takes a comment, naming what to edit instead.
+
+**The metadata is the library's `package.toml`**, Cinch's own manifest (schema 2), at the
+root: `version`, `description`, `license` (SPDX) and `license-file` are Cinch's fields, which
+`cinch pkg licenses` reads too; a `[publish]` table, which Cinch's tools ignore, holds the
+rest. The version is the repository's one number, and a release moves it there. The names on
+PyPI and crates.io are the entry's stem, as the routes name them (`cinch-arrow`, imported as
+`cinch_arrow`). cinch-arrow's own (`../package.toml`) shows every key:
+
+| key | PyPI | crates.io |
+|---|---|---|
+| `version`, `description` | `version`, `description` | the same |
+| `license` | `license`, with what every library links added (below) | the same |
+| `license-file`, `[publish] notices` | `license-files`, with THIRD-PARTY-NOTICES.md | shipped in the crate (`include`) |
+| `[publish] readme` | `readme` (README.md) | `readme` |
+| `[publish] authors` | `authors` | `authors` |
+| `[publish] repository`, `homepage`, `documentation` | `[project.urls]` | the same keys |
+| `[publish] keywords` | `keywords` | `keywords`, the first five |
+| `[publish] categories` | | `categories` (crates.io's slugs) |
+| `[publish] classifiers` | `classifiers` (licence classifiers excepted) | |
+| `[publish] requires-python` | `requires-python` (`>=3.9`, the loader's) | |
+
+**What every package carries besides its own code.** The library links Cinch's runtime and
+standard library (Apache-2.0 WITH LLVM-exception), Rust's standard library and its
+dependencies (offered under MIT OR Apache-2.0 and the like) and compiler-rt's builtins, so
+the package's licence is the library's own `AND`
+`Apache-2.0 WITH LLVM-exception AND Apache-2.0 AND MIT AND Unlicense`, and each package
+carries `publish/THIRD-PARTY-NOTICES.md`, which names every component (read from the runtime
+archive's members), the licence chosen where one offers several, and their texts. A library
+that calls crates or Python through a route links the bridge's crates too, whose licences
+nothing gathers yet, so `--make-*` refuses one.
+
+**`--make-pypi DIR`** writes a PyPI project and builds it:
+
+```
+DIR/pyproject.toml              [project] metadata, setuptools as the build backend
+DIR/README.md, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md
+DIR/src/cinch_arrow/__init__.py the loader, python/cinch_library.py
+DIR/src/cinch_arrow/libcinch_arrow.so, exports.json
+DIR/dist/cinch_arrow-0.1.0-py3-none-<platform>.whl
+```
+
+The wheel is built from that tree by setuptools' own PEP 517 backend (the distro's
+`python3-setuptools`), so `pip wheel DIR` makes the same one. It is tagged `py3-none`, since
+ctypes, not Python's ABI, calls the library. PyPI accepts a Linux wheel only under a
+manylinux or musllinux tag, which says which glibc it needs; `auditwheel repair` establishes
+it from the library's symbol versions and retags the wheel in DIR/dist (the wheel setuptools
+builds says `Root-Is-Purelib: true`, which auditwheel changes to platlib on finding the
+library), and
+`twine check --strict` checks the result. Both run when the host carries them (apt's
+`python3-auditwheel` with `patchelf`, and `twine`); without them the wheel keeps its
+`linux_<arch>` tag, which PyPI refuses, and the build says so. The tag follows the glibc the
+build host links against: cinch-arrow's library, built on Ubuntu 26.04 (glibc 2.43), asks for
+symbols up to `GLIBC_2.39`, so auditwheel can give it no wider tag than
+`manylinux_2_39_x86_64`, which installs on distributions of 2024 and later; a wider reach
+means building on an older glibc. No sdist is made: an sdist of
+a prebuilt library would carry the same binary and build it into a wheel for any platform,
+wrongly, so the project publishes wheels only, as binary-only projects do; the source is the
+Cinch tree the repository holds.
+
+The loader gives each function its signature at run time (`help()`, `inspect.signature`, an
+interactive shell's completion), but not to a static checker or an editor's completion,
+which read a `.pyi` stub; a stub is source per library, and whether to write one is a
+decision held for Pehr.
+
+**`--make-cargo DIR`** writes a cargo workspace of two crates:
+
+```
+DIR/Cargo.toml                               the workspace: the two crates below
+DIR/cinch-arrow/Cargo.toml                   [package] metadata, `links`, `include`
+DIR/cinch-arrow/build.rs, src/lib.rs         rust/build.rs and rust/lib.rs
+DIR/cinch-arrow/prebuilt/x86_64-unknown-linux-gnu/libcinch_arrow.a, .exports.json
+DIR/cinch-arrow/README.md, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md
+DIR/cinch-exports/Cargo.toml, src/lib.rs, LICENSE   the macro, rust/exports
+```
+
+The library's crate carries the static library for its target, so its user needs neither the
+driver nor a compiler: the fixed build script (`rust/build.rs`) links `prebuilt/<target>/`
+when the crate holds one, and refuses another target by name. The crate root calls the
+same macro as the rust route, which reads the manifest beside the library; a procedural
+macro is a crate of its own, so the macro is the second crate, which the first depends on by
+version and path, as crates.io and `cargo package --workspace` both accept. crates.io
+refuses a `.crate` over 10 MiB, and a static library holds the whole runtime and standard
+library object, so the crate carries what the exports reach and nothing more: GNU ld's
+`-r --gc-sections`, rooted at the exports, drops every section they do not reach (lld refuses
+`--gc-sections` with `-r`; a constructor's `.init_array` is kept), and `llvm-objcopy` strips
+debug information, the bitcode Rust's standard library embeds (`.llvmbc`) and the local
+symbols no relocation names.
+For cinch-arrow (2026-12-23, cincha): the static library is 81.2 MB as linked and 2.8 MB as
+packed; the `.crate` is 514 KB, the macro's 8 KB; the wheel is 1.5 MB, the shared library
+inside it 5.3 MB.
+
+**Checked** by `python3 infra/stage3.py package --patched`, on the VM, offline: the wheel pip
+installed into a fresh venv from DIR/dist (`--no-index`) and `cinch_arrow.sum` called on a
+file whose sum is known; `cargo package --workspace` over the cargo tree; and
+`bench/publish-consumer`, a crate that depends on
+`cinch-arrow = "0.1.0"` and nothing else, built against the unpacked `.crate` files through
+`[patch.crates-io]` with no Cinch compiler in its environment, and run on the same file.
+That build is the verification `cargo package` would make itself, and more (it links and
+runs): cargo 1.100.1 verifies a crate whose dependency is another crate of the workspace
+through a temporary registry, which offline fails inside cargo ("no hash listed for
+cinch-exports"), so the step packs with `--no-verify`.
+
+**What is still missing.** auditwheel, patchelf and twine on the build hosts (apt
+`python3-auditwheel`, `patchelf`, `twine`, in infra/conf.py's packages), so a run gives the
+manylinux wheel and checks it; a wheel and a static library for each further platform (one
+build per target, as the `prebuilt/<target>/` layout and the wheel tags expect: aarch64,
+musl); type stubs, if Pehr wants them; the licences of a route bridge's crates. None of this
+has been published, and nothing here publishes.
+
+**Publishing, step by step**, for whoever decides to (Pehr, item by item):
+
+1. Choose the names: `cinch-arrow` on PyPI and crates.io, and `cinch-exports`, the macro's
+   crate, which every Cinch library's crate depends on and which is published once, before
+   the first library. Check each is free.
+2. Set the version in `package.toml` (and `cinch-exports`' in `rust/exports/Cargo.toml`
+   when the macro changes), and run `python3 infra/stage3.py package --patched` on a host
+   with auditwheel and twine; its trees are in `target/publish-up-<lane>/` on the VM.
+3. PyPI: from a machine with the API token, `twine upload DIR/dist/*.whl` (the manylinux
+   wheel only), or TestPyPI first with `--repository testpypi`.
+4. crates.io: from a machine with the token, `cargo publish -p cinch-exports` first, then
+   `cargo publish -p cinch-arrow`, both in DIR (or `cargo publish --workspace`, which orders
+   them).
 
 ## Calling Rust and Python
 

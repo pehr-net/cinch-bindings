@@ -15,7 +15,7 @@
 //!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
 //!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports]
 //!                   [--lib shared|static]... [--route ROUTE]... [--package-version V]
-//!                   [--crates DIR]
+//!                   [--crates DIR] [--make-pypi DIR] [--make-cargo DIR]
 //!                   ENTRY [--run [-- ARGS...]]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
@@ -42,6 +42,14 @@
 //! `OUT/wheels/<stem>-<V>-py3-none-<platform>.whl` (`--package-version`, 0.0.0 unless
 //! given), whose `__init__.py` is project/python/cinch_library.py; `exports` both.
 //! project/README.md, "Routes", says what each gives a caller.
+//!
+//! `--make-pypi DIR` and `--make-cargo DIR` lay the library out as a package its ecosystem
+//! accepts, from the same entry: DIR a PyPI project (pyproject.toml, the loader, the shared
+//! library, and the wheel under DIR/dist) or a cargo workspace whose crate carries the static
+//! library prebuilt, so its user needs no Cinch compiler. Their metadata is the root's
+//! `package.toml` (Cinch's manifest, with a `[publish]` table); the layout is done by the
+//! fixed script project/publish/publish.py. project/README.md, "Publishing to PyPI and
+//! crates.io", says what each tree holds and what publishing it takes.
 //!
 //! `--route crates`, `pypi` or `imports` (both) makes the program's foreign imports of Rust
 //! and Python functions callable, through a bridge built from the crates manifest
@@ -97,6 +105,8 @@ struct Args {
     package_version: String,
     routes: route::Routes,
     crates: Option<PathBuf>,
+    make_pypi: Option<PathBuf>,
+    make_cargo: Option<PathBuf>,
     program_args: Vec<String>,
 }
 
@@ -107,7 +117,7 @@ enum Lib {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static]... [--route rust|python|crates|pypi|exports|imports|all]... [--package-version V] [--crates DIR] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static]... [--route rust|python|crates|pypi|exports|imports|all]... [--package-version V] [--crates DIR] [--make-pypi DIR] [--make-cargo DIR] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -121,6 +131,7 @@ fn parse_args() -> Args {
     let mut scalar_imports = true;
     let (mut libs, mut wheel, mut package_version) = (vec![], false, "0.0.0".to_owned());
     let (mut routes, mut crates) = (route::Routes::default(), None);
+    let (mut make_pypi, mut make_cargo) = (None, None);
     while let Some(w) = words.next() {
         let mut value = || words.next().unwrap_or_else(|| usage());
         match w.as_str() {
@@ -162,6 +173,15 @@ fn parse_args() -> Args {
             },
             "--crates" => crates = Some(PathBuf::from(value())),
             "--package-version" => package_version = value(),
+            // A package for an ecosystem: the shared library for PyPI, the static for crates.io.
+            "--make-pypi" => {
+                make_pypi = Some(PathBuf::from(value()));
+                libs.push(Lib::Shared)
+            }
+            "--make-cargo" => {
+                make_cargo = Some(PathBuf::from(value()));
+                libs.push(Lib::Static)
+            }
             "--" => program_args = words.by_ref().collect(),
             _ if w.starts_with('-') || entry.is_some() => usage(),
             _ => entry = Some(PathBuf::from(w)),
@@ -172,7 +192,7 @@ fn parse_args() -> Args {
     match (stage, root, out, entry) {
         (Some(stage), Some(root), Some(out), Some(entry)) if !(run && !libs.is_empty()) => Args {
             stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, libs, wheel, package_version, routes,
-            crates, program_args,
+            crates, make_pypi, make_cargo, program_args,
         },
         _ => usage(),
     }
@@ -322,7 +342,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe
     } else {
         let base = Pic { object: &object, sha: &object_sha, target: &target };
-        link_library(a, &out, &runtime, &base, lto, stem, &exports::exports(&files_sources), &route_links)?
+        link_library(a, &out, &root, &runtime, &base, lto, stem, &exports::exports(&files_sources), &route_links)?
     };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",
@@ -419,7 +439,7 @@ fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
 /// object, its symbols made local with the rest; its native libraries go to a shared
 /// library's link, and a static library's caller links them.
 #[allow(clippy::too_many_arguments)]
-fn link_library(a: &Args, out: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
+fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
     if exports.is_empty() {
         return Err("--lib: the entry and its modules declare no `foreign export ccall`".into());
     }
@@ -506,6 +526,17 @@ fn link_library(a: &Args, out: &Path, runtime: &Path, base: &Pic, lto: Option<us
         let shared = built.iter().find(|(k, _)| *k == "shared").map(|(_, l)| l).ok_or("--route python: no shared library")?;
         wheel(a, out, base.target, stem, shared, &manifest)?;
     }
+    for (kind, dir) in [("pypi", &a.make_pypi), ("cargo", &a.make_cargo)] {
+        let Some(dir) = dir else { continue };
+        if !route.is_empty() {
+            // The notices a package carries name what the driver links; a bridge's crates are
+            // the program's own choice, and their licences are not gathered yet.
+            return Err(format!("--make-{kind}: a library that calls crates or Python through a route cannot be packaged yet"));
+        }
+        let want = if kind == "pypi" { "shared" } else { "static" };
+        let library = built.iter().find(|(k, _)| *k == want).map(|(_, l)| l).ok_or("--make-*: no library")?;
+        publish(kind, dir, out, root, base.target, stem, library, &manifest)?;
+    }
     Ok(built.into_iter().next().map(|(_, l)| l).unwrap_or(manifest))
 }
 
@@ -535,6 +566,47 @@ fn wheel(a: &Args, out: &Path, target: &str, stem: &str, shared: &Path, manifest
     let wheel = out.join("wheels").join(format!("{name}-{}-py3-none-{platform}.whl", a.package_version));
     eprintln!("cinch-project: {}", wheel.display());
     Ok(wheel)
+}
+
+/// The fixed files a package is made from, laid out as in project/ (publish/publish.py reads
+/// them there), and the licence of the driver's own code, which the macro's crate carries.
+const PUBLISH_FILES: &[(&str, &str)] = &[
+    ("publish/publish.py", include_str!("../publish/publish.py")),
+    ("publish/THIRD-PARTY-NOTICES.md", include_str!("../publish/THIRD-PARTY-NOTICES.md")),
+    ("python/cinch_library.py", PYTHON_LOADER),
+    ("rust/build.rs", include_str!("../rust/build.rs")),
+    ("rust/lib.rs", include_str!("../rust/lib.rs")),
+    ("rust/exports/Cargo.toml", include_str!("../rust/exports/Cargo.toml")),
+    ("rust/exports/src/lib.rs", include_str!("../rust/exports/src/lib.rs")),
+    ("LICENSE", include_str!("../../LICENSE")),
+];
+
+/// `DIR`, a PyPI project (`kind` pypi) or a cargo workspace (cargo), laid out by
+/// project/publish/publish.py from the fixed files, the library and its manifest, and the
+/// metadata in `root`'s package.toml.
+#[allow(clippy::too_many_arguments)]
+fn publish(kind: &str, dir: &Path, out: &Path, root: &Path, target: &str, stem: &str, library: &Path, manifest: &Path) -> Result<(), String> {
+    let files = out.join("publish-files");
+    for (name, text) in PUBLISH_FILES {
+        let path = files.join(name);
+        fs::create_dir_all(path.parent().unwrap_or(&files)).map_err(|e| format!("create {}: {e}", path.display()))?;
+        fs::write(&path, text).map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+    let python = env::var("CINCH_PYTHON").unwrap_or_else(|_| "python3".into());
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let dir = env::current_dir().map_err(|e| format!("current directory: {e}"))?.join(dir);
+    run_shown(
+        &[python, "-I".into(), s(&files.join("publish/publish.py")), kind.into(), s(&dir), "--root".into(), s(root),
+          "--stem".into(), stem.into(), "--target".into(), target.into(), "--library".into(), s(library),
+          "--manifest".into(), s(manifest), "--files".into(), s(&files)],
+        &format!("--make-{kind}"),
+    )
+}
+
+/// Run `argv` with its output shown as it comes, for a step whose report the caller reads.
+fn run_shown(argv: &[String], what: &str) -> Result<(), String> {
+    let status = Command::new(&argv[0]).args(&argv[1..]).status().map_err(|e| format!("{what}: {}: {e}", argv[0]))?;
+    if status.success() { Ok(()) } else { Err(format!("{what} failed ({status})")) }
 }
 
 fn main() {

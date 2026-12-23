@@ -8,6 +8,11 @@
 //! `CINCH_PROJECT`, the cinch-project executable, and `CINCH_STAGE`, the Stage 3 directory it
 //! builds with (`build/bootstrap/stage3`), are required; `CINCH_OPT` is the optimisation level
 //! (2 unless set). cinch-arrow's project/README.md, "Routes", has the rest.
+//!
+//! A crate `cinch-project --make-cargo` packs carries the library already built, under
+//! `prebuilt/<target>/` beside its Cargo.toml (`lib<name>.a` and its exports manifest), and
+//! this script links that instead, needing neither the driver nor a compiler: the crate as
+//! crates.io serves it. A target it carries no library for is refused, naming those it has.
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -43,29 +48,51 @@ fn main() {
     }
     let root = PathBuf::from(need("CARGO_MANIFEST_DIR"));
     let package = need("CARGO_PKG_NAME");
+    let library = package.replace('-', "_");
+    let prebuilt = root.join("prebuilt");
+    let dir = if prebuilt.is_dir() { prebuilt_library(&prebuilt, &library) } else { build(&root, &package) };
+    println!("cargo:rustc-link-search=native={}", dir.display());
+    println!("cargo:rustc-link-lib=static={library}");
+    // What the runtime calls in the C library; a Rust program links them anyway.
+    for system in ["dl", "pthread", "m"] {
+        println!("cargo:rustc-link-lib=dylib={system}");
+    }
+    println!("cargo:rustc-env=CINCH_EXPORTS={}", dir.join(format!("lib{library}.exports.json")).display());
+}
+
+/// The directory under `prebuilt` holding the library for the target cargo builds for.
+fn prebuilt_library(prebuilt: &Path, library: &str) -> PathBuf {
+    let target = need("TARGET");
+    let dir = prebuilt.join(&target);
+    println!("cargo:rerun-if-changed={}", dir.display());
+    if !dir.join(format!("lib{library}.a")).is_file() {
+        let mut held: Vec<String> =
+            fs::read_dir(prebuilt).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        held.sort();
+        panic!("this crate carries its Cinch library prebuilt for {} only, not for {target}", held.join(", "));
+    }
+    dir
+}
+
+/// The library built by cinch-project's `rust` route from `<package>.cinch` under `root`,
+/// into `OUT_DIR`, which is returned.
+fn build(root: &Path, package: &str) -> PathBuf {
     let entry = root.join(format!("{package}.cinch"));
     let out = PathBuf::from(need("OUT_DIR"));
     let mut found = vec![];
-    sources(&root, &mut found);
+    sources(root, &mut found);
     for path in &found {
         println!("cargo:rerun-if-changed={}", path.display());
     }
     let opt = env::var("CINCH_OPT").unwrap_or_else(|_| "2".into());
     let status = Command::new(need("CINCH_PROJECT"))
         .args(["--stage", &need("CINCH_STAGE"), "--opt", &opt, "--route", "rust", "--root"])
-        .arg(&root)
+        .arg(root)
         .arg("--out")
         .arg(&out)
         .arg(&entry)
         .status()
         .unwrap_or_else(|e| panic!("run cinch-project: {e}"));
     assert!(status.success(), "cinch-project could not build {}", entry.display());
-    let library = package.replace('-', "_");
-    println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static={library}");
-    // What the runtime calls in the C library; a Rust program links them anyway.
-    for system in ["dl", "pthread", "m"] {
-        println!("cargo:rustc-link-lib=dylib={system}");
-    }
-    println!("cargo:rustc-env=CINCH_EXPORTS={}", out.join(format!("lib{library}.exports.json")).display());
+    out
 }

@@ -6,8 +6,8 @@ Each of those is a **route**. Polishing them is real work, done as dedicated tas
 
 | route | what it gives a user | today |
 |---|---|---|
-| `rust` | a Cinch library a Rust program depends on like a crate | a crate by path, `cinch_arrow::sum(path)`: one Cargo.toml naming the driver's build script and crate root; the exports bound from the manifest by a macro as the crate compiles (project/README.md, "Routes") |
-| `python` | a Cinch library a Python program imports like a wheel | `cinch-project --route python` writes a wheel; `import cinch_arrow; cinch_arrow.sum(path)`, the signatures read from the manifest by a fixed loader |
+| `rust` | a Cinch library a Rust program depends on like a crate | a crate by path, `cinch_arrow::sum(path)`: one Cargo.toml naming the driver's build script and crate root; the exports bound from the manifest by a macro as the crate compiles (project/README.md, "Routes"); `--make-cargo DIR` lays it out for crates.io, the static library prebuilt inside, so its user needs no Cinch compiler ("Publishing to PyPI and crates.io") |
+| `python` | a Cinch library a Python program imports like a wheel | `cinch-project --route python` writes a wheel; `import cinch_arrow; cinch_arrow.sum(path)`, the signatures read from the manifest by a fixed loader; `--make-pypi DIR` lays it out as a PyPI project (pyproject.toml from `package.toml`, setuptools building the wheel, auditwheel its manylinux tag) |
 | `crates` | a Cinch program calling a crate | `cinch-project --route crates`: the foreign import's symbol is the Rust path; no shim |
 | `pypi` | a Cinch program calling a PyPI package | `cinch-project --route pypi`: the symbol is `py:` and the dotted name; CPython embedded, no shim |
 
@@ -203,6 +203,8 @@ return text or bytes; a `Held` cannot yet be released by Cinch's reference count
 
 1. Library mode lands (`cinch-project`), settling how the runtime starts when C owns `main`.
 2. `rust` and `python` first: a Cinch library on crates.io or PyPI is what makes the language
-   worth adopting. Both work from a path or a local wheel (above); publishing is not done.
+   worth adopting. Both work from a path or a local wheel (above), and `--make-pypi` and
+   `--make-cargo` lay a library out as a project each registry accepts, checked offline by
+   `stage3.py package`; publishing itself is Pehr's decision, not done.
 3. `crates` and `pypi` next, replacing the hand-written shims: working (above); the shims stay
    only as what the routes are timed against.
