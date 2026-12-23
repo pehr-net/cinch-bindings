@@ -17,6 +17,7 @@
 //!                   [--lib shared|static]... [--route ROUTE]... [--package-version V]
 //!                   [--crates DIR] [--make-pypi DIR] [--make-cargo DIR]
 //!                   ENTRY [--run [-- ARGS...]]
+//!     cinch-project describe pypi:NAME[@VERSION] | crates:NAME[@VERSION] [--from PATH] [--out DIR]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
 //! `base.cpk`, and the library object and runtime archive its `base-objects.json` names.
@@ -67,6 +68,7 @@
 //! `LTO_LINK`), so a small function one module exports inlines into its callers as it would
 //! inside one module. Stage 3 compiles a module at a time and otherwise leaves every call
 //! between a program's modules out of line. `--no-lto` links plain objects, to measure.
+mod describe;
 mod exports;
 mod route;
 
@@ -636,6 +638,9 @@ fn run_shown(argv: &[String], what: &str) -> Result<(), String> {
 }
 
 fn main() {
+    if env::args().nth(1).as_deref() == Some("describe") {
+        describe::forward();
+    }
     let a = parse_args();
     let exe = build(&a).unwrap_or_else(|e| {
         // module_build names the entry `Main.cinch`; a diagnostic points at its real file.

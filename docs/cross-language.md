@@ -202,6 +202,18 @@ non-scalar, a callback, a struct by value and an iterator are not converted; an 
 return text or bytes; a `Held` cannot yet be released by Cinch's reference counting
 (`Managed`), so a program releases each; the declarations are read one line each.
 
+## Describing a package
+
+`cinch-project describe pypi:NAME` or `crates:NAME[@VERSION]` writes the page for a package as
+a Cinch program calls it: each public function and type, its documentation as its authors
+wrote it, and the declaration for the `pypi` or `crates` route, a type the routes do not carry
+yet marked in the line (project/README.md, "Describing a package"). Python's API comes from
+importing the package on the VM (`inspect`, then `.pyi` stubs, then typeshed's); Rust's from
+docs.rs's rustdoc JSON read through `rustdoc-types`, so no nightly compiler and no C. The page
+is data rebuilt each run, never code. It is the first step of the Bindings aim on the fork's
+`pehr/projects` branch (docs/cinch-bindings/beyond-c.md); the next is the routes reading a
+declaration's types from the same description instead of the declaration repeating them.
+
 ## Order
 
 1. Library mode lands (`cinch-project`), settling how the runtime starts when C owns `main`.
@@ -211,3 +223,6 @@ return text or bytes; a `Held` cannot yet be released by Cinch's reference count
    `stage3.py package`; publishing itself is Pehr's decision, not done.
 3. `crates` and `pypi` next, replacing the hand-written shims: working (above); the shims stay
    only as what the routes are timed against.
+4. `describe` for both registries (above): a package named, its page of declarations.
+   Working for semver and base64 from crates.io, semver from PyPI and `json`, checked on chatg
+   by `stage3.py describe` (2026-12-23).

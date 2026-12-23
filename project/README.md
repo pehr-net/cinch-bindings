@@ -404,3 +404,67 @@ C-ABI shim on a call with no argument (`routes/calls.cinch`, the README's "Speed
 figures). A misuse found at run time (a `Held` of another type than the parameter, one
 holding nothing, lent mutably twice in one call, an argument that does not fit) stops the
 process with a message naming the import; nothing unwinds into Cinch.
+
+## Describing a package
+
+```bash
+cinch-project describe pypi:NAME[@VERSION] [--from DIR] [--out DIR]
+cinch-project describe crates:NAME[@VERSION] --from FILE [--out DIR]
+python3 infra/stage3.py describe pypi:semver crates:base64 ...   # on the VM, pages into scratch/describe/
+```
+
+A package named, its page written: every public function and type, its documentation as its
+authors wrote it, and the Cinch declaration that calls it through the `pypi` or `crates` route
+above. A parameter or result whose type the routes do not carry yet is marked in the line,
+`<not carried: &mut [u8]>`, with the reason and the nearest way beside it (from
+[docs/route-types.md](../docs/route-types.md)). Each page is `OUT/<registry>-<name>-<version>.md`,
+with the same description as data beside it (`.json`); both are rebuilt by each run and never
+kept as code, so a declaration stays the program's to write and the page only shows how
+(the maintainers' "configure; never generate code"). docs/cinch-bindings/beyond-c.md on the fork's
+`pehr/projects` branch is the aim this is the first step of.
+
+`describe` is `cinch-describe` (`describe/`), a crate of its own because it needs no Cinch
+compiler; the driver runs it, from `CINCH_DESCRIBE`, beside itself, or on PATH. No C anywhere:
+
+- **Python**: the package imported by `describe/python/describe.py` in a Python of its own
+  (`CINCH_PYTHON`, `python3 -I`). A signature is `inspect.signature`'s (which reads a compiled
+  function's `__text_signature__`), else the package's own `.pyi` stubs, else typeshed's
+  `types-NAME` stubs beside it; annotations travel as text, parsed by the crate. Public is
+  `__all__`, else what the package itself defines without a leading `_`. A class gives its
+  constructor (`py:mod.Class`), class and static methods, methods and properties
+  (`py:.name`, the object first); an optional parameter is bound as a keyword (`name=`), so a
+  program leaves it with `omit`. Importing runs the package's code, so it happens on the VM.
+- **Rust**: docs.rs's rustdoc JSON for the crate (`--from`, zstd or plain), read through
+  `rustdoc-types` at the format it carries: 0.61 reads format 61, and another format is
+  refused naming the pin to move. Every public item reachable from the crate root, at the
+  path a user names it by (a re-export at its re-exported path); a type's inherent methods
+  and its trait impls (`<T as Trait>::f`, a `Display` type's text through `ToString`); a
+  trait's methods, shown for the implementor the crate's own constants hold. A generic the
+  route cannot infer is pinned in the symbol's type list: `AsRef<[u8]>` to `&[u8]`, a bound
+  by one of the crate's traits to its implementor.
+
+**What reaches the VM, and how.** `stage3.py describe` ships the tree, then in the fetch
+sandbox fetches the crates this crate builds from and what each SPEC is read from
+(`describe/python/fetch.py`): docs.rs's JSON; nothing for Python's standard library or a
+package the host has installed (apt, our builds' rule); else the release's wheel from PyPI,
+its sha256 checked, unpacked by zipfile and never installed or run (a pure wheel before one for
+the VM's CPython; never an sdist, whose build runs its code), with `types-NAME` beside it when
+PyPI has it. Then, in the build sandbox, offline: the crate's tests, the pages, and the
+driver's `describe` checked to give the same page as `cinch-describe` itself (when the VM
+holds the patched Stage 3 tree it is built against). The pages come back to the
+workstation's `scratch/describe/` and are removed from the VM.
+
+**What it writes.** The pages are the product, a few hundred kilobytes for a package the size
+of base64 (2026-12-23: semver's crate 38 calls, 37 callable as declared; base64's 62 and 55;
+semver on PyPI 42 and 42; `json` 11 and 11). The fetched files are a cache, in the VM's
+`src/describe/`, each replaced by the next fetch of the same name and version: a few tens of
+kilobytes of JSON a crate, a wheel's unpacked size a Python package. The crate's build is a
+cache in `target/describe-target`.
+
+**What the samples show the routes lack**, in the order the pages meet it: a constant or
+static (base64's `STANDARD` engine, the crate's usual way in) is not a call, so no route
+reaches one; a `&mut [u8]` output buffer; a generic bounded by an iterator; a callback; an
+`Option<&dyn Error>` result. Python's packages need nothing the pypi route lacks, but almost
+every parameter crosses as `Held` because few are annotated. Whether each declaration builds
+and runs is not yet checked by compiling it; that is the next step's test (docs/cinch-bindings,
+"Types driven by the description").

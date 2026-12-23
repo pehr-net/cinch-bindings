@@ -1,0 +1,24 @@
+# cinch-describe: the page for a Python or Rust package, as a Cinch programmer calls it through
+# the `pypi` and `crates` routes (project/README.md, "Describing a package"). `cinch-project
+# describe` runs it. Its own crate, and no part of the driver's, because it needs no Cinch
+# compiler: it reads a description the package's own tools made and writes a page.
+[package]
+name = "cinch-describe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+# MIT OR Apache-2.0. rustdoc's JSON as types, at the format docs.rs serves: 0.61 reads
+# format_version 61 (2026-12-23). A newer format needs this pin moved, and the build says so.
+rustdoc-types = "=0.61.0"
+# MIT OR Apache-2.0.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# MIT. 0.9.1 fixes RUSTSEC-2026-0344 (a decompression bomb). docs.rs serves the JSON zstd-compressed; a decoder in Rust, not a binding to libzstd.
+ruzstd = "0.9.1"
+
+[profile.release]
+panic = "abort"
