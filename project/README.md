@@ -90,6 +90,9 @@ main = do
   ...
 ```
 
+`python3 infra/stage3.py routes --patched` builds and runs `routes/calls.cinch` (a call of
+each kind, checked, then timed) and `routes/default.cinch` on the VM.
+
 `--route` names the routes the build serves: `crates` (symbols with `::`), `pypi` (symbols
 starting `py:`), or `all`. `--crates DIR` names the program's crates manifest; without it the
 build uses `route/default`, which holds no crate but the route itself, so a program still
