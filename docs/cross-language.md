@@ -89,7 +89,10 @@ foreign import ccall "py:pyarrow.compute.sum" pc-sum: Held -> [IO] Held
 and `cinch-project --route all --crates routes/crates`. Nothing per call is written by a
 person on the Rust side; on the Cinch side the declaration is the whole of it, with
 `with-text` lending a string. Shown on cincha (patched Stage 3, `--opt 2`):
-`routes/calls.cinch` calls memchr, regex, Rust's standard library, zlib, `os.path` and numpy;
+`routes/calls.cinch` calls memchr, regex, Rust's standard library, zlib, `os.path` and numpy,
+and reads an Arrow file cinch-arrow wrote with arrow-rs's IPC reader (a builder and a reader
+over a cursor, generic paths with their type arguments, values moved by `Given`) and with
+pyarrow's;
 `routes/default.cinch` the standard libraries with no manifest of its own; `compare.cinch`
 arrow-rs (competitors' `arrow_rs_sum`) and pyarrow call by call. The README's "Speed" has the
 cost against the shims: 2 ns a call, nothing measurable on a sum.

@@ -22,6 +22,9 @@ cinch-route = { path = "../../project/route", features = ["python"] }
 cinch-route-macros = { path = "../../project/route/macros" }
 # Ours. arrow-rs's side of compare.cinch, as plain Rust functions (`arrow_rs_sum`).
 cinch-arrow-competitors = { path = "../../competitors" }
+# Apache-2.0. arrow-rs's IPC reader, called directly (routes/calls.cinch); the version and
+# features competitors/ pins.
+arrow-ipc = { version = "60.2.0", default-features = false }
 # MIT OR Unlicense. Byte and substring search, the crate most Rust programs already link.
 memchr = "2.8.3"
 # MIT OR Apache-2.0. Regular expressions; its own engines, no C.

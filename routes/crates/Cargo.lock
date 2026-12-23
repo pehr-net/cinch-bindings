@@ -206,6 +206,7 @@ dependencies = [
 name = "cinch-arrow-routes"
 version = "0.1.0"
 dependencies = [
+ "arrow-ipc",
  "cinch-arrow-competitors",
  "cinch-route",
  "cinch-route-macros",

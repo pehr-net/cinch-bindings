@@ -140,7 +140,9 @@ function is refused by rustc, so it is called through a safe function of a crate
 - **`route/held` joins the program's sources** from `route/cinch`, after the program's own
   root.
 
-Each call through a route costs what its conversions cost: 2 ns more than a hand-written
+A build whose imports changed recompiles only the bridge crate itself, about 1 s on cincha;
+its crates are built once per output directory. Each call through a route costs what its
+conversions cost: 2 ns more than a hand-written
 C-ABI shim on a call with no argument (`routes/calls.cinch`, the README's "Speed" has the
 figures). A misuse found at run time (a `Held` of another type than the parameter, one
 holding nothing, lent mutably twice in one call, an argument that does not fit) stops the

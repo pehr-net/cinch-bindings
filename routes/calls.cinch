@@ -8,11 +8,14 @@
 -- `py:` and its dotted name (`py:.name` is a method of the first argument). The program
 -- checks each answer, then times calls of the same Rust function through the route and
 -- through a C-ABI shim written by hand, and a Python call, printing per kind
--- `calls NAME N TOTAL-NS`.
+-- `calls NAME N TOTAL-NS`. Among the checks, cinch-arrow writes an Arrow IPC file into
+-- memory, and arrow-rs and pyarrow read it, each through its own API, call by call.
 --
 -- Exit status: 0 every answer right; otherwise the number of the first check that failed.
 
+import arrow/array
 import arrow/buf (i64-text)
+import arrow/ipc
 import data/bytes
 import data/bool
 import data/core
@@ -31,6 +34,10 @@ foreign import ccall "regex::Regex::is_match" regex-is-match: Held -> Held -> [I
 foreign import ccall "regex::Regex::shortest_match" regex-shortest: Held -> Held -> [IO] I64
 foreign import ccall "std::string::String::len" string-len: Held -> [IO] I64
 foreign import ccall "cinch_arrow_competitors::cmp_now_ns" route-now: [IO] I64
+foreign import ccall "std::io::Cursor::<std::vec::Vec<u8>>::new" cursor-new: Given -> [IO] Held
+foreign import ccall "arrow_ipc::reader::FileReaderBuilder::new" reader-builder: [IO] Held
+foreign import ccall "arrow_ipc::reader::FileReaderBuilder::build::<std::io::Cursor<std::vec::Vec<u8>>>" reader-build: Given -> Given -> [IO] Held
+foreign import ccall "arrow_ipc::reader::FileReader::<std::io::Cursor<std::vec::Vec<u8>>>::num_batches" num-batches: Held -> [IO] I64
 
 -- pypi: the standard library, and numpy from the distribution.
 foreign import ccall "py:zlib.crc32" crc32: Held -> [IO] I64
@@ -38,6 +45,10 @@ foreign import ccall "py:os.path.join" path-join: Held -> Held -> [IO] Held
 foreign import ccall "py:numpy.arange" np-arange: I64 -> [IO] Held
 foreign import ccall "py:.sum" py-sum: Held -> [IO] I64
 foreign import ccall "py:time.monotonic_ns" py-now: [IO] I64
+foreign import ccall "py:pyarrow.py_buffer" pa-buffer: Held -> [IO] Held
+foreign import ccall "py:pyarrow.ipc.open_file" pa-open-file: Held -> [IO] Held
+foreign import ccall "py:.read_all" pa-read-all: Held -> [IO] Held
+foreign import ccall "py:.num_rows" pa-num-rows: Held -> [IO] I64
 
 -- The hand-written C-ABI shim the route is timed against, and the runtime's clock.
 foreign import ccall "cmp_now_ns" shim-now: [IO] I64
@@ -61,6 +72,42 @@ timed-calls name n f = do
   t1 <- now-ns
   say (string-concat "calls " (string-concat name (string-concat " " (string-concat (nat-to-string n) (string-concat " " (i64-text (wrapping-sub-i64 t1 t0)))))))
 
+-- | A table of two batches, written by cinch-arrow.
+sample-ipc: Unit -> Bytes
+sample-ipc _ =
+  let id-field = field "id" True (TInt 64 True)
+      one = Batch { rows = 4, columns = [arr-from-ints [Some 10, Some 20, None, Some 30]] }
+      two = Batch { rows = 2, columns = [arr-from-ints [Some 1, Some 2]] }
+  in ipc-write (Table { schema = [id-field], metadata = Nil, batches = [one, two] })
+
+-- | The batches arrow-rs counts in Arrow IPC file bytes: a cursor over a copy, a reader
+-- built over it.
+arrow-rs-batches: Held -> [IO] I64
+arrow-rs-batches file = do
+  bytes <- give file
+  cursor <- cursor-new bytes
+  builder <- reader-builder
+  b <- give builder
+  c <- give cursor
+  reader <- reader-build b c
+  n <- num-batches reader
+  _ <- release reader
+  _ <- release builder
+  _ <- release cursor
+  n
+
+-- | The rows pyarrow reads from Arrow IPC file bytes.
+pyarrow-rows: Held -> [IO] I64
+pyarrow-rows file = do
+  buffer <- pa-buffer file
+  reader <- pa-open-file buffer
+  table <- pa-read-all reader
+  n <- pa-num-rows table
+  _ <- release table
+  _ <- release reader
+  _ <- release buffer
+  n
+
 -- | 0 when `got` is `want`, else `code`.
 check: Int -> I64 -> I64 -> Int
 check code want got = if eq-i64 want got then 0 else code
@@ -81,6 +128,8 @@ checks = do
   joined <- with-text "a" (\a -> with-text "b" (\b -> path-join a b))
   joined-text <- held-text joined
   _ <- release joined
+  batches <- with-bytes (sample-ipc ()) (\f -> arrow-rs-batches f)
+  rows <- with-bytes (sample-ipc ()) (\f -> pyarrow-rows f)
   arange <- np-arange 10
   total <- py-sum arange
   _ <- release arange
@@ -91,9 +140,10 @@ checks = do
   say (string-concat "zlib.crc32 " (i64-text crc))
   say (string-concat "os.path.join " (option-or joined-text "(none)"))
   say (string-concat "numpy.arange(10).sum() " (i64-text total))
+  say (string-concat "cinch-arrow's file: arrow-rs reads batches " (string-concat (i64-text batches) (string-concat ", pyarrow reads rows " (i64-text rows))))
   if not ok then 10
     else if bad-ok then 11
-    else first-failure [check 1 7 at, check 2 2 l, check 3 1 digits, check 4 5 shortest, check 5 907060870 crc, check 6 45 total,
+    else first-failure [check 1 7 at, check 2 2 l, check 3 1 digits, check 4 5 shortest, check 5 907060870 crc, check 6 45 total, check 8 2 batches, check 9 6 rows,
                         if option-or joined-text "" == "a/b" then 0 else 7]
 
 option-or: forall a. Option a -> a -> a
