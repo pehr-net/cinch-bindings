@@ -475,6 +475,11 @@ its imports and compares the answer. 2026-12-23 on chatg: crates, 11 declaration
 and `indent` omitted), 6 checks; all passed. base64's `STANDARD` is a constant no route reads, so
 the check makes the same engine from its alphabet and config.
 
+The check needs the lane's own patched Stage 3 tree on the VM (`work/cinch-stage3-up-LANE`, a
+lane being the checkout's name, so a `pul workspace` checkout has one of its own): without it the
+build step stops with `no matching package named cinch-bootstrap`. Build it first with
+`python3 infra/stage3.py build --patched --stack girdwood`, about eight minutes on chatg.
+
 **What the samples show the routes lack**, in the order the pages meet it: a constant or
 static (base64's `STANDARD` engine, the crate's usual way in) is not a call, so no route
 reaches one; a `&mut [u8]` output buffer; a generic bounded by an iterator; a callback; an
