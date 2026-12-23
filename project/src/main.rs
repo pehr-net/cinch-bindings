@@ -239,7 +239,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     let files_sources: Vec<String> = files.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
     let route_links = match a.routes.any() {
         true if a.lib.is_some() => return Err("--route builds a program, not a library (--lib)".into()),
-        true => route::bridge(a.routes, a.crates.as_deref(), &files_sources, &out)?,
+        true => route::bridge(a.routes, a.crates.as_deref(), &files_sources, &out, entry_stem(&entry))?,
         false => vec![],
     };
     let modules = files.len();
@@ -303,6 +303,10 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe.display()
     );
     Ok(exe)
+}
+
+fn entry_stem(entry: &Path) -> &str {
+    entry.file_stem().and_then(|s| s.to_str()).unwrap_or("main")
 }
 
 /// The C symbols the sources export: the quoted name of each `foreign export ccall` line.

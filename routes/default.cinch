@@ -1,0 +1,35 @@
+-- | The routes with no crates manifest of the program's own: cinch-project's default
+-- (project/route/default) holds no crates, so a program reaches Rust's standard library
+-- and Python's, and any Python package installed beside the interpreter.
+--
+--   python3 infra/stage3.py program routes/default.cinch --patched --route all --run
+--
+-- Exit status: 0 every answer right; otherwise the number of the first check that failed.
+
+import data/bool
+import data/core
+import data/machine
+import data/option
+import data/string
+import route/held
+
+foreign import ccall "str::len" text-len: Held -> [IO] I64
+foreign import ccall "std::path::Path::is_absolute" is-absolute: Held -> [IO] I64
+foreign import ccall "py:json.dumps" json-dumps: Held -> [IO] Held
+foreign import ccall "py:math.gcd" gcd: I64 -> I64 -> [IO] I64
+
+main: [IO] Int
+main = do
+  n <- with-text "hello" (\h -> text-len h)
+  abs <- with-text "/tmp" (\h -> is-absolute h)
+  quoted <- with-text "hello" (\h -> json-dumps h)
+  text <- held-text quoted
+  _ <- release quoted
+  g <- gcd 84 36
+  if not (eq-i64 n 5) then 1
+    else if not (eq-i64 abs 1) then 2
+    else if not (case text of
+                   Some t -> t == "\"hello\""
+                   None -> False) then 3
+    else if not (eq-i64 g 12) then 4
+    else 0

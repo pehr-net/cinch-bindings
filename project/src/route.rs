@@ -124,6 +124,25 @@ fn signature(symbol: &str, declaration: &str) -> Result<(Vec<String>, String), S
     Ok((parts.into_iter().map(str::to_owned).collect(), result.to_owned()))
 }
 
+/// The library a manifest builds: `[lib] name`, else the package's name with `-` as `_`.
+fn library_name(manifest: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(manifest).map_err(|e| format!("read {}: {e}", manifest.display()))?;
+    let (mut section, mut package, mut lib) = (String::new(), None, None);
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            section = line.to_owned();
+        } else if let Some(value) = line.strip_prefix("name").map(str::trim_start).and_then(|v| v.strip_prefix('=')) {
+            let value = value.trim().trim_matches('"').to_owned();
+            match section.as_str() {
+                "[package]" => package = Some(value.replace('-', "_")),
+                "[lib]" => lib = Some(value),
+                _ => {}
+            }
+        }
+    }
+    lib.or(package).ok_or_else(|| format!("{}: no package name", manifest.display()))
+}
+
 /// Every symbol the sources' foreign imports name: what the bridge keeps global.
 fn declared_symbols(sources: &[String]) -> Vec<String> {
     let mut symbols: Vec<String> = sources
@@ -156,7 +175,7 @@ fn run(command: &mut Command, what: &str) -> Result<(), String> {
 /// (`llvm-objcopy --keep-global-symbols`), as `--lib` does with the runtime: the bridge's
 /// Rust standard library and allocator never meet the runtime's, and a symbol may hold any
 /// character (`py:.sum`), which a shared library's export list could not.
-pub fn bridge(routes: Routes, manifest: Option<&Path>, sources: &[String], out: &Path) -> Result<Vec<String>, String> {
+pub fn bridge(routes: Routes, manifest: Option<&Path>, sources: &[String], out: &Path, stem: &str) -> Result<Vec<String>, String> {
     let imports = imports(routes, sources)?;
     let table: String = imports
         .iter()
@@ -167,33 +186,30 @@ pub fn bridge(routes: Routes, manifest: Option<&Path>, sources: &[String], out: 
         None => home().join("default"),
     }
     .join("Cargo.toml");
-    let work = out.join("route");
+    // One cargo target directory for every program built into `out`; the rest per program.
+    let target = out.join("route/target");
+    let work = out.join("route").join(stem);
     fs::create_dir_all(&work).map_err(|e| format!("create {}: {e}", work.display()))?;
     let s = |p: &Path| p.to_string_lossy().into_owned();
     fs::write(work.join("imports.tsv"), &table).map_err(|e| format!("write imports.tsv: {e}"))?;
-    let native = work.join("native-static-libs.txt");
+    let library = library_name(&manifest)?;
+    // What the library links natively depends on the manifest alone, and rustc writes it
+    // only when it builds, so it is kept beside the build.
+    let native = target.join(format!("native-static-libs-{library}.txt"));
     let started = Instant::now();
     run(
         Command::new(env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
             .args(["rustc", "--release", "--frozen", "--offline", "--quiet", "--lib", "--manifest-path"])
             .arg(&manifest)
             .arg("--target-dir")
-            .arg(work.join("target"))
+            .arg(&target)
             .arg("--")
             .arg(format!("--print=native-static-libs={}", s(&native)))
             .env("CINCH_ROUTE_IMPORTS", &table)
             .env("PYO3_PYTHON", env::var("PYO3_PYTHON").unwrap_or_else(|_| "python3".into())),
         &format!("the route bridge ({})", manifest.display()),
     )?;
-    let release = work.join("target/release");
-    let archives: Vec<PathBuf> = fs::read_dir(&release)
-        .map_err(|e| format!("read {}: {e}", release.display()))?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|x| x == "a"))
-        .collect();
-    let [archive] = &archives[..] else {
-        return Err(format!("{}: the crates manifest must build one staticlib, found {}", release.display(), archives.len()));
-    };
+    let archive = target.join("release").join(format!("lib{library}.a"));
     let symbols = declared_symbols(sources);
     let merged = work.join("bridge.o");
     let mut merge = Command::new("ld.lld");
