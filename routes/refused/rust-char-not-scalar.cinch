@@ -1,0 +1,16 @@
+-- | A route import refused when it is built (`expect`) or stopped when it runs
+-- (`expect-run`): `infra/stage3.py routes` builds each file here and passes when the build or
+-- the run fails with a message holding the text below, which names the import.
+--
+-- expect-run: cinch-route: char::len_utf8: argument 55296 is not a Unicode scalar value
+
+import data/core
+import data/machine
+import route/held
+
+foreign import ccall "char::len_utf8" char-len: I64 -> [IO] I64
+
+main: [IO] Int
+main = do
+  _ <- char-len 55296
+  0

@@ -1,0 +1,18 @@
+-- | A route import refused when it is built (`expect`) or stopped when it runs
+-- (`expect-run`): `infra/stage3.py routes` builds each file here and passes when the build or
+-- the run fails with a message holding the text below, which names the import.
+--
+-- expect-run: one Held was lent twice to a call, once mutably
+
+import data/core
+import data/machine
+import route/held
+
+foreign import ccall "std::vec::Vec::<i64>::new" vec-new: [IO] Held
+foreign import ccall "std::vec::Vec::<i64>::append" vec-append: Held -> Held -> [IO] Unit
+
+main: [IO] Int
+main = do
+  v <- vec-new
+  _ <- vec-append v v
+  0

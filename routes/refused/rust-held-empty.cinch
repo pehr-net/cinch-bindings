@@ -1,0 +1,17 @@
+-- | A route import refused when it is built (`expect`) or stopped when it runs
+-- (`expect-run`): `infra/stage3.py routes` builds each file here and passes when the build or
+-- the run fails with a message holding the text below, which names the import.
+--
+-- expect-run: cinch-route: str::len: an argument holds nothing
+
+import data/core
+import data/machine
+import route/held
+
+foreign import ccall "str::len" text-len: Held -> [IO] I64
+
+main: [IO] Int
+main = do
+  n <- held-none
+  _ <- text-len n
+  0

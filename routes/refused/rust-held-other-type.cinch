@@ -1,0 +1,18 @@
+-- | A route import refused when it is built (`expect`) or stopped when it runs
+-- (`expect-run`): `infra/stage3.py routes` builds each file here and passes when the build or
+-- the run fails with a message holding the text below, which names the import.
+--
+-- expect-run: an argument holds alloc::string::String, not alloc::vec::Vec<i64>
+
+import data/core
+import data/machine
+import route/held
+
+foreign import ccall "str::to_uppercase" upper: Held -> [IO] Held
+foreign import ccall "std::vec::Vec::<i64>::len" vec-len: Held -> [IO] I64
+
+main: [IO] Int
+main = do
+  s <- with-text "a" (\t -> upper t)
+  _ <- vec-len s
+  0

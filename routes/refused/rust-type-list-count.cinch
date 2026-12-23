@@ -1,0 +1,16 @@
+-- | A route import refused when it is built (`expect`) or stopped when it runs
+-- (`expect-run`): `infra/stage3.py routes` builds each file here and passes when the build or
+-- the run fails with a message holding the text below, which names the import.
+--
+-- expect: names 2 Rust parameter types and declares 1 parameters
+
+import data/core
+import data/machine
+import route/held
+
+foreign import ccall "str::len(&str, _)" text-len: Held -> [IO] I64
+
+main: [IO] Int
+main = do
+  n <- with-text "a" (\t -> text-len t)
+  if eq-i64 n 1 then 0 else 1
