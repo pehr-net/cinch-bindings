@@ -1,0 +1,150 @@
+-- | Python's own values, built from Cinch for the `pypi` route (cinch-project's
+-- project/README.md, "Calling Rust and Python"; docs/route-types.md lists each type).
+--
+-- Every helper here returns a `Held` the program releases (`release`), and each is itself
+-- a route import of Python's standard library, declared below as any program would: a
+-- program that imports this module builds with the `pypi` route.
+--
+-- Keywords: a declaration names fixed keywords in its symbol (`"py:f(name=)"`); `kwargs`
+-- builds a dict for one declared `**`, with `kw-i64`, `kw-f64`, `kw-text`, `kw-bool` and
+-- `kw-held` adding to it; `omit` given to a keyword parameter leaves that keyword out, so
+-- Python's own default applies. `held-none` (route/held) is `None`.
+--
+-- A helper whose result is `Unit` keeps a Python exception for `route-error`, as any
+-- route import does.
+
+import data/bytes
+import data/core
+import data/list
+import data/machine
+import data/string
+import route/held
+
+export omit, py-bool, py-int, py-float, py-str, py-bytes, py-list-i64, py-list-f64, py-list-text, py-list-held, py-tuple
+export kwargs, kw-i64, kw-f64, kw-text, kw-bool, kw-held, py-is-none, py-len, py-item, py-item-i64, py-item-f64, py-key
+
+foreign import ccall "cinch_route::py_omit" omit: [IO] Held
+foreign import ccall "py:bool" bool-of: I64 -> [IO] Held
+foreign import ccall "py:int" py-int: I64 -> [IO] Held
+foreign import ccall "py:float" py-float: F64 -> [IO] Held
+foreign import ccall "py:str" str-of: Held -> [IO] Held
+foreign import ccall "py:bytes" bytes-of: Held -> [IO] Held
+foreign import ccall "py:list" new-list: [IO] Held
+foreign import ccall "py:dict" new-dict: [IO] Held
+foreign import ccall "py:tuple" py-tuple: Held -> [IO] Held
+foreign import ccall "py:.append~i64" append-i64: Held -> I64 -> [IO] Unit
+foreign import ccall "py:.append~f64" append-f64: Held -> F64 -> [IO] Unit
+foreign import ccall "py:.append" append-held: Held -> Held -> [IO] Unit
+foreign import ccall "py:operator.setitem~i64" set-i64: Held -> Held -> I64 -> [IO] Unit
+foreign import ccall "py:operator.setitem~f64" set-f64: Held -> Held -> F64 -> [IO] Unit
+foreign import ccall "py:operator.setitem" set-held: Held -> Held -> Held -> [IO] Unit
+foreign import ccall "py:operator.is_" is-same: Held -> Held -> [IO] I64
+foreign import ccall "py:len" py-len: Held -> [IO] I64
+foreign import ccall "py:operator.getitem" py-item: Held -> I64 -> [IO] Held
+foreign import ccall "py:operator.getitem~i64" py-item-i64: Held -> I64 -> [IO] I64
+foreign import ccall "py:operator.getitem~f64" py-item-f64: Held -> I64 -> [IO] F64
+foreign import ccall "py:operator.getitem~key" item-of: Held -> Held -> [IO] Held
+
+-- | `True` or `False`.
+py-bool: Bool -> [IO] Held
+py-bool b = bool-of (if b then 1 else 0)
+
+-- | A Python `str` holding a copy of `s`.
+py-str: String -> [IO] Held
+py-str s = with-text s (\v -> str-of v)
+
+-- | A Python `bytes` holding a copy of `b`.
+py-bytes: Bytes -> [IO] Held
+py-bytes b = with-bytes b (\v -> bytes-of v)
+
+fill-i64: Held -> List I64 -> [IO] Held
+fill-i64 l xs = case xs of
+  Nil -> l
+  Cons x rest -> do
+    _ <- append-i64 l x
+    fill-i64 l rest
+
+fill-f64: Held -> List F64 -> [IO] Held
+fill-f64 l xs = case xs of
+  Nil -> l
+  Cons x rest -> do
+    _ <- append-f64 l x
+    fill-f64 l rest
+
+fill-text: Held -> List String -> [IO] Held
+fill-text l xs = case xs of
+  Nil -> l
+  Cons x rest -> do
+    _ <- with-text x (\v -> append-held l v)
+    fill-text l rest
+
+fill-held: Held -> List Held -> [IO] Held
+fill-held l xs = case xs of
+  Nil -> l
+  Cons x rest -> do
+    _ <- append-held l x
+    fill-held l rest
+
+-- | A Python `list` of `int`.
+py-list-i64: List I64 -> [IO] Held
+py-list-i64 xs = do
+  l <- new-list
+  fill-i64 l xs
+
+-- | A Python `list` of `float`.
+py-list-f64: List F64 -> [IO] Held
+py-list-f64 xs = do
+  l <- new-list
+  fill-f64 l xs
+
+-- | A Python `list` of `str`, each a copy.
+py-list-text: List String -> [IO] Held
+py-list-text xs = do
+  l <- new-list
+  fill-text l xs
+
+-- | A Python `list` of the objects `xs` hold; the program still releases each of `xs`.
+py-list-held: List Held -> [IO] Held
+py-list-held xs = do
+  l <- new-list
+  fill-held l xs
+
+-- | An empty dict of keywords, for a declaration's `**`.
+kwargs: [IO] Held
+kwargs = new-dict
+
+-- | Set the keyword `k` of `d` to the `int` `v`.
+kw-i64: Held -> String -> I64 -> [IO] Unit
+kw-i64 d k v = with-text k (\key -> set-i64 d key v)
+
+-- | Set the keyword `k` of `d` to the `float` `v`.
+kw-f64: Held -> String -> F64 -> [IO] Unit
+kw-f64 d k v = with-text k (\key -> set-f64 d key v)
+
+-- | Set the keyword `k` of `d` to a `str` copy of `v`.
+kw-text: Held -> String -> String -> [IO] Unit
+kw-text d k v = with-text k (\key -> with-text v (\value -> set-held d key value))
+
+-- | Set the keyword `k` of `d` to `True` or `False`.
+kw-bool: Held -> String -> Bool -> [IO] Unit
+kw-bool d k v = do
+  b <- py-bool v
+  _ <- kw-held d k b
+  release b
+
+-- | Set the keyword `k` of `d` to the object `v` holds (`held-none` for `None`).
+kw-held: Held -> String -> Held -> [IO] Unit
+kw-held d k v = with-text k (\key -> set-held d key v)
+
+-- | True when `h` holds Python's `None`, or nothing at all.
+py-is-none: Held -> [IO] Bool
+py-is-none h = do
+  n <- held-none
+  r <- is-same h n
+  _ <- release n
+  eq-i64 r 1
+
+-- | The value of `d` under the `str` key `k`; an empty `Held` when there is none, the
+-- KeyError kept for `route-error`.
+py-key: Held -> String -> [IO] Held
+py-key d k = with-text k (\key -> item-of d key)

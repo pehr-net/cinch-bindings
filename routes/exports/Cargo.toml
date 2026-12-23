@@ -1,0 +1,29 @@
+# route-exports.cinch as a Rust crate (the `rust` route), and `check`, the Rust half of the
+# export routes' type test (docs/route-types.md). Configuration only: the build script and
+# crate root are cinch-project's (project/rust/), as for any Cinch library's crate.
+# `infra/stage3.py routes` builds it on the VM, with CINCH_PROJECT and CINCH_STAGE set.
+[package]
+name = "route-exports"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = "../../project/rust/build.rs"
+links = "route_exports"
+
+# Standalone: not part of any enclosing workspace.
+[workspace]
+
+[lib]
+path = "../../project/rust/lib.rs"
+
+[[bin]]
+name = "check"
+path = "check.rs"
+
+[dependencies]
+# Apache-2.0, this repository's: the macro that binds the exports (project/rust/exports/).
+cinch-exports = { path = "../../project/rust/exports" }
+
+# A panic must never unwind into Cinch.
+[profile.release]
+panic = "abort"

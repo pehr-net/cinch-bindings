@@ -29,6 +29,16 @@ arrow-ipc = { version = "60.2.0", default-features = false }
 memchr = "2.8.3"
 # MIT OR Apache-2.0. Regular expressions; its own engines, no C.
 regex = "1.13.1"
+# MIT OR Apache-2.0. JSON: generic functions named with their type arguments
+# (`from_str::<Value>`), Results, trait methods called by path (routes/types.cinch).
+serde_json = "1"
+# MIT OR Apache-2.0. SHA-2 in Rust (RustCrypto): a trait's associated function with an
+# `impl AsRef<[u8]>` parameter, pinned by the declaration's type list (routes/types.cinch).
+sha2 = "0.11"
+# MIT OR Apache-2.0. Dates: constructors returning Option and Result, methods by path. Already
+# in this lock through arrow-array; RUSTSEC-2026-0543 calls it unmaintained (infra/lock.py
+# KNOWN), so it is here as a common API shape to test, not a recommendation.
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 
 # A panic must never unwind into Cinch.
 [profile.release]

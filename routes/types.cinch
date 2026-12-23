@@ -1,0 +1,558 @@
+-- | Every type the `crates` and `pypi` routes pass, in each direction, with keyword calls
+-- and the failures a program sees as values: the tests behind docs/route-types.md. Built on
+-- Stage 3 with both routes and this repository's crates manifest:
+--
+--   python3 infra/stage3.py program routes/types.cinch --patched --route imports --crates routes/crates --run
+--
+-- `infra/stage3.py routes` runs it with the rest. Each check prints `ok NAME` or
+-- `FAIL NAME: ...`; the last line counts them. A row of docs/route-types.md names its check.
+--
+-- Exit status: the number of checks that failed.
+
+import arrow/buf (i64-text)
+import data/bool
+import data/bytes
+import data/core
+import data/list
+import data/machine
+import data/nat
+import data/option
+import data/string
+import route/held
+import route/py
+
+-- Cinch to Rust and back: machine scalars.
+foreign import ccall "i32::abs" i32-abs: I64 -> [IO] I64
+foreign import ccall "u64::count_ones" u64-ones: I64 -> [IO] I64
+foreign import ccall "u8::wrapping_add" u8-add: U8 -> U8 -> [IO] U8
+foreign import ccall "i8::wrapping_neg" i8-neg: I8 -> [IO] I8
+foreign import ccall "i16::swap_bytes" i16-swap: I16 -> [IO] I16
+foreign import ccall "u16::rotate_left" u16-rotl: U16 -> U32 -> [IO] U16
+foreign import ccall "u32::leading_zeros" u32-lz: U32 -> [IO] U32
+foreign import ccall "u64::checked_add" u64-add: U64 -> U64 -> [IO] U64
+foreign import ccall "isize::signum" isize-signum: Isize -> [IO] Isize
+foreign import ccall "usize::pow" usize-pow: Usize -> U32 -> [IO] Usize
+foreign import ccall "f64::powi" f64-powi: F64 -> I32 -> [IO] F64
+foreign import ccall "f32::sqrt" f32-sqrt: F32 -> [IO] F32
+foreign import ccall "f32::sqrt~wide" f32-sqrt-wide: F64 -> [IO] F64
+foreign import ccall "i64::is_positive" i64-positive: I64 -> [IO] I64
+foreign import ccall "<bool as std::ops::BitXor>::bitxor" bool-xor: I64 -> I64 -> [IO] I64
+foreign import ccall "char::from_u32" char-from: U32 -> [IO] I64
+foreign import ccall "char::len_utf8" char-len: I64 -> [IO] I64
+foreign import ccall "i64::checked_add" i64-add: I64 -> I64 -> [IO] I64
+
+-- Cinch to Rust and back: held values.
+foreign import ccall "str::parse::<i64>" parse-i64: Held -> [IO] I64
+foreign import ccall "str::to_uppercase" upper: Held -> [IO] Held
+foreign import ccall "str::trim" trim: Held -> [IO] Held
+foreign import ccall "str::as_bytes" str-bytes: Held -> [IO] Held
+foreign import ccall "<[u8]>::len" slice-len: Held -> [IO] I64
+foreign import ccall "std::path::Path::join(_, &str)" path-join: Held -> Held -> [IO] Held
+foreign import ccall "std::fs::remove_file(&str)" remove-file: Held -> [IO] Unit
+foreign import ccall "std::string::String::from_utf8" from-utf8: Given -> [IO] Held
+foreign import ccall "std::string::String::into_bytes" into-bytes: Given -> [IO] Held
+foreign import ccall "std::option::Option::<&str>::unwrap_or" text-or: Held -> Held -> [IO] Held
+foreign import ccall "std::convert::identity::<i64>" hold-i64: I64 -> [IO] Held
+foreign import ccall "std::option::Option::<&i64>::copied" copied: Held -> [IO] I64
+foreign import ccall "std::vec::Vec::<i64>::new" vec-new: [IO] Held
+foreign import ccall "std::vec::Vec::<i64>::push" vec-push: Held -> I64 -> [IO] Unit
+foreign import ccall "std::vec::Vec::<i64>::len" vec-len: Held -> [IO] I64
+foreign import ccall "<std::vec::Vec<i64> as std::ops::Index<usize>>::index" vec-at: Held -> I64 -> [IO] I64
+foreign import ccall "std::collections::HashMap::<std::string::String, i64>::new" map-new: [IO] Held
+foreign import ccall "std::collections::HashMap::<std::string::String, i64>::insert" map-insert: Held -> Given -> I64 -> [IO] I64
+foreign import ccall "std::collections::HashMap::<std::string::String, i64>::get(_, &str)" map-get: Held -> Held -> [IO] I64
+foreign import ccall "chrono::NaiveDate::from_ymd_opt" date: I64 -> I64 -> I64 -> [IO] Held
+foreign import ccall "chrono::NaiveDate::parse_from_str" date-parse: Held -> Held -> [IO] Held
+foreign import ccall "<chrono::NaiveDate as chrono::Datelike>::ordinal" date-ordinal: Held -> [IO] I64
+foreign import ccall "<chrono::NaiveDate as chrono::Datelike>::year" date-year: Held -> [IO] I64
+foreign import ccall "serde_json::from_str::<serde_json::Value>" json-parse: Held -> [IO] Held
+foreign import ccall "<serde_json::Value as std::ops::Index<&str>>::index" json-at: Held -> Held -> [IO] Held
+foreign import ccall "serde_json::Value::as_i64" json-i64: Held -> [IO] I64
+foreign import ccall "serde_json::to_string::<serde_json::Value>" json-text: Held -> [IO] Held
+foreign import ccall "<sha2::Sha256 as sha2::Digest>::digest(&[u8])" sha256: Held -> [IO] Held
+foreign import ccall "<sha2::digest::Output<sha2::Sha256> as std::convert::AsRef<[u8]>>::as_ref" digest-bytes: Held -> [IO] Held
+
+-- Cinch to Python and back.
+foreign import ccall "py:operator.add" py-add: I64 -> I64 -> [IO] I64
+foreign import ccall "py:operator.add~u64" py-add-u64: U64 -> U64 -> [IO] U64
+foreign import ccall "py:operator.neg~i8" py-neg-i8: I8 -> [IO] I8
+foreign import ccall "py:operator.lshift" py-shl: I64 -> I64 -> [IO] I64
+foreign import ccall "py:operator.truediv" py-div: I64 -> I64 -> [IO] F64
+foreign import ccall "py:math.sqrt" py-sqrt: F64 -> [IO] F64
+foreign import ccall "py:math.sqrt~f32" py-sqrt-f32: F32 -> [IO] F32
+foreign import ccall "py:operator.not_" py-not: Held -> [IO] I64
+foreign import ccall "py:str.upper" py-upper: Held -> [IO] Held
+foreign import ccall "py:bytes.hex" py-hex: Held -> [IO] Held
+foreign import ccall "py:bytes.fromhex" py-fromhex: Held -> [IO] Held
+foreign import ccall "py:sum" py-sum: Held -> [IO] I64
+foreign import ccall "py:math.fsum" py-fsum: Held -> [IO] F64
+foreign import ccall "py:str.join" py-join: Held -> Held -> [IO] Held
+foreign import ccall "py:list.sort" py-sort-in-place: Held -> [IO] Held
+foreign import ccall "py:dict.get" py-get: Held -> Held -> [IO] I64
+foreign import ccall "py:numpy.array(dtype=)" np-array: Held -> Held -> [IO] Held
+foreign import ccall "py:numpy.frombuffer(dtype=)" np-frombuffer: Held -> Held -> [IO] Held
+foreign import ccall "py:.sum" np-sum: Held -> [IO] I64
+foreign import ccall "py:pyarrow.array(type=)" pa-array: Held -> Held -> [IO] Held
+foreign import ccall "py:pyarrow.int16" pa-int16: [IO] Held
+foreign import ccall "py:pyarrow.compute.sum" pc-sum: Held -> [IO] Held
+foreign import ccall "py:pyarrow.compute.sum(min_count=)" pc-sum-min: Held -> I64 -> [IO] Held
+foreign import ccall "py:.as_py" as-py: Held -> [IO] I64
+
+-- Keywords.
+foreign import ccall "py:int(base=)" int-base: Held -> I64 -> [IO] I64
+foreign import ccall "py:int(bse=)" int-bse: Held -> I64 -> [IO] I64
+foreign import ccall "py:int(base=)~text" int-base-text: Held -> Held -> [IO] I64
+foreign import ccall "py:sorted(key=, reverse=)" sorted: Held -> Held -> Held -> [IO] Held
+foreign import ccall "py:json.dumps(indent=)" dumps-indent: Held -> Held -> [IO] Held
+foreign import ccall "py:json.dumps(**)" dumps-kw: Held -> Held -> [IO] Held
+foreign import ccall "py:json.dumps(indent=, **)" dumps-both: Held -> I64 -> Held -> [IO] Held
+foreign import ccall "py:max(*)" py-max: Held -> [IO] I64
+foreign import ccall "py:.split(maxsplit=)" split: Held -> I64 -> [IO] Held
+foreign import ccall "py:abs" py-abs: Held -> [IO] Held
+foreign import ccall "py:int~held" int-of: Held -> [IO] I64
+
+say: String -> [IO] Unit
+say s = ioWrite (string-to-bytes (string-concat s "\n"))
+
+ok: String -> [IO] Int
+ok name = do
+  _ <- say (string-concat "ok " name)
+  0
+
+fail: String -> String -> String -> [IO] Int
+fail name got want = do
+  _ <- say (string-concat-all ["FAIL ", name, ": got ", got, ", want ", want])
+  1
+
+-- | A check of an I64 answer.
+is-i64: String -> I64 -> I64 -> [IO] Int
+is-i64 name want got = if eq-i64 want got then ok name else fail name (i64-text got) (i64-text want)
+
+f64-text: F64 -> String
+f64-text x = case string-from-bytes (f64-to-decimal x) of
+  Some s -> s
+  None -> "?"
+
+-- | A check of an F64 answer, exact: each is a value binary floating point holds.
+is-f64: String -> F64 -> F64 -> [IO] Int
+is-f64 name want got = if feq-f64 want got then ok name else fail name (f64-text got) (f64-text want)
+
+-- | A check of text a call gave.
+is-text: String -> String -> Option String -> [IO] Int
+is-text name want got = case got of
+  Some t -> if t == want then ok name else fail name (string-concat-all ["\"", t, "\""]) want
+  None -> fail name "no text" want
+
+is-true: String -> Bool -> [IO] Int
+is-true name b = if b then ok name else fail name "False" "True"
+
+-- | A check that the last failed call kept an error holding `part`.
+is-error: String -> String -> [IO] Int
+is-error name part = do
+  e <- route-error
+  case e of
+    Some t -> if string-has-substring part t then ok name else fail name t (string-concat "an error with " part)
+    None -> fail name "no error" (string-concat "an error with " part)
+
+-- | The text of `h`, then `h` released.
+text-of: Held -> [IO] Option String
+text-of h = do
+  t <- held-text h
+  _ <- release h
+  t
+
+-- | The bytes of `h`, then `h` released.
+bytes-of: Held -> [IO] Option Bytes
+bytes-of h = do
+  b <- held-bytes h
+  _ <- release h
+  b
+
+-- | `f` of `h` given away: a `Given` argument is made by `give` before the call.
+give-to: (Given -> [IO] Held) -> Held -> [IO] Held
+give-to f h = do
+  g <- give h
+  f g
+
+-- | Insert `v` under the text `k` lends, given away as the map's own `String`.
+insert-key: Held -> Held -> I64 -> [IO] I64
+insert-key map k v = do
+  g <- give k
+  map-insert map g v
+
+total: List Int -> Int
+total xs = case xs of
+  Nil -> 0
+  Cons x rest -> x + total rest
+
+-- | Machine scalars to Rust and back.
+rust-scalars: [IO] Int
+rust-scalars = do
+  a <- i32-abs (-5)
+  a1 <- is-i64 "rust I64 to i32 and back: i32::abs(-5)" 5 a
+  b <- u64-ones (-1)
+  b1 <- is-i64 "rust I64 to u64 as bits: u64::count_ones(-1)" 64 b
+  c <- u8-add 250 10
+  c1 <- is-i64 "rust U8: u8::wrapping_add(250, 10)" 4 (u8-to-i64 c)
+  d <- i8-neg (-128)
+  d1 <- is-i64 "rust I8: i8::wrapping_neg(-128)" (-128) (i8-to-i64 d)
+  e <- i16-swap 258
+  e1 <- is-i64 "rust I16: i16::swap_bytes(0x0102)" 513 (i16-to-i64 e)
+  f <- u16-rotl 32769 1
+  f1 <- is-i64 "rust U16 and U32: u16::rotate_left(0x8001, 1)" 3 (u16-to-i64 f)
+  g <- u32-lz 1
+  g1 <- is-i64 "rust U32: u32::leading_zeros(1)" 31 (u32-to-i64 g)
+  h <- u64-add 1 2
+  h1 <- is-i64 "rust U64: u64::checked_add(1, 2)" 3 (wrapping-u64-to-i64 h)
+  i <- u64-add 18446744073709551615 1
+  i1 <- is-i64 "rust Option None as U64's failure value: u64::checked_add(MAX, 1)" (-1) (wrapping-u64-to-i64 i)
+  j <- isize-signum (-7)
+  j1 <- is-i64 "rust Isize: isize::signum(-7)" (-1) (isize-to-i64 j)
+  k <- usize-pow 3 4
+  k1 <- is-i64 "rust Usize: usize::pow(3, 4)" 81 (wrapping-usize-to-i64 k)
+  l <- f64-powi 1.5 2
+  l1 <- is-f64 "rust F64 and I32: f64::powi(1.5, 2)" 2.25 l
+  m <- f32-sqrt 2.25
+  m1 <- is-f64 "rust F32: f32::sqrt(2.25)" 1.5 (f32-to-f64 m)
+  n <- f32-sqrt-wide 2.25
+  n1 <- is-f64 "rust F64 to an f32 parameter and back: f32::sqrt" 1.5 n
+  o <- i64-positive 5
+  o1 <- is-i64 "rust bool result: i64::is_positive(5)" 1 o
+  p <- bool-xor 1 3
+  p1 <- is-i64 "rust bool parameters, nonzero is true: true ^ true" 0 p
+  q <- bool-xor 0 7
+  q1 <- is-i64 "rust bool parameters: false ^ true" 1 q
+  r <- char-from 65
+  r1 <- is-i64 "rust char result: char::from_u32(65)" 65 r
+  s <- char-from 55296
+  s1 <- is-i64 "rust Option<char> None: char::from_u32(0xD800)" failed-i64 s
+  t <- char-len 233
+  t1 <- is-i64 "rust char parameter: char::len_utf8('\\u{e9}')" 2 t
+  u <- i64-add 9223372036854775807 1
+  u1 <- is-i64 "rust Option None as I64's failure value: i64::checked_add(MAX, 1)" failed-i64 u
+  total [a1, b1, c1, d1, e1, f1, g1, h1, i1, j1, k1, l1, m1, n1, o1, p1, q1, r1, s1, t1, u1]
+
+-- | Held values to Rust and back.
+rust-held: [IO] Int
+rust-held = do
+  a <- with-text "42" (\t -> parse-i64 t)
+  a1 <- is-i64 "rust &str lent: str::parse::<i64>(\"42\")" 42 a
+  b <- with-text "12x" (\t -> parse-i64 t)
+  b1 <- is-i64 "rust Err as I64's failure value: str::parse::<i64>(\"12x\")" failed-i64 b
+  b2 <- is-error "rust Err kept for route-error" "invalid digit"
+  c <- with-text "abc" (\t -> upper t)
+  c1 <- text-of c
+  c2 <- is-text "rust String result: str::to_uppercase" "ABC" c1
+  d <- with-text "  x  " (\t -> trim t)
+  d1 <- text-of d
+  d2 <- is-text "rust &str result, copied: str::trim" "x" d1
+  e <- with-text "hi" (\t -> str-bytes t)
+  e1 <- bytes-of e
+  e2 <- is-true "rust &[u8] result, copied: str::as_bytes" (e1 == Some (string-to-bytes "hi"))
+  f <- with-bytes (bytes-from-u8s [255, 0, 1]) (\b -> slice-len b)
+  f1 <- is-i64 "rust &[u8] lent, any bytes: <[u8]>::len" 3 f
+  g <- with-text "a" (\x -> with-text "b" (\y -> path-join x y))
+  g1 <- text-of g
+  g2 <- is-text "rust &Path lent, PathBuf result, a type list pinning AsRef<Path>: Path::join" "a/b" g1
+  _ <- with-text "/nonexistent/cinch-route-test" (\p -> remove-file p)
+  h2 <- is-error "rust Unit result keeps an Err: std::fs::remove_file" "No such file"
+  i <- with-text "h\u{e9}" (\t -> give-to (\g -> from-utf8 g) t)
+  i1 <- text-of i
+  i2 <- is-text "rust Given text as Vec<u8>: String::from_utf8" "h\u{e9}" i1
+  j <- with-bytes (bytes-from-u8s [255]) (\b -> give-to (\g -> from-utf8 g) b)
+  j1 <- held-ok j
+  _ <- release j
+  j2 <- is-true "rust Given bytes, Err as an empty Held: String::from_utf8(b\"\\xff\")" (not j1)
+  j3 <- is-error "rust Err kept: String::from_utf8" "invalid utf-8"
+  k <- with-text "ab" (\t -> give-to (\g -> into-bytes g) t)
+  k1 <- bytes-of k
+  k2 <- is-true "rust Given text as String, Vec<u8> result: String::into_bytes" (k1 == Some (string-to-bytes "ab"))
+  l <- with-text "x" (\x -> with-text "d" (\d -> text-or x d))
+  l1 <- text-of l
+  l2 <- is-text "rust Option<&str> parameter, Some: Option::unwrap_or" "x" l1
+  n <- held-none
+  m <- with-text "d" (\d -> text-or n d)
+  _ <- release n
+  m1 <- text-of m
+  m2 <- is-text "rust Option<&str> parameter, held-none as None" "d" m1
+  o <- hold-i64 5
+  o1 <- copied o
+  _ <- release o
+  o2 <- is-i64 "rust Option<&i64> parameter, an i64 held by identity::<i64>: Option::copied" 5 o1
+  pn <- held-none
+  p1 <- copied pn
+  _ <- release pn
+  p2 <- is-i64 "rust Option<&i64> parameter, held-none as None" failed-i64 p1
+  v <- vec-new
+  _ <- vec-push v 10
+  _ <- vec-push v 20
+  _ <- vec-push v 30
+  q <- vec-len v
+  q1 <- is-i64 "rust Vec<i64> built by Vec::new and push (&mut)" 3 q
+  r <- vec-at v 1
+  _ <- release v
+  r1 <- is-i64 "rust &i64 result: Index<usize>::index" 20 r
+  map <- map-new
+  s <- with-text "k" (\k -> insert-key map k 9)
+  s1 <- is-i64 "rust Option None result: HashMap::insert of a new key" failed-i64 s
+  t <- with-text "k" (\k -> map-get map k)
+  t1 <- is-i64 "rust Option<&i64> result, a type list pinning Borrow<str>: HashMap::get" 9 t
+  u <- with-text "z" (\k -> map-get map k)
+  _ <- release map
+  u1 <- is-i64 "rust Option<&i64> None: HashMap::get of a missing key" failed-i64 u
+  total [a1, b1, b2, c2, d2, e2, f1, g2, h2, i2, j2, j3, k2, l2, m2, o2, p2, q1, r1, s1, t1, u1]
+
+-- | Common crates: chrono, serde_json, sha2.
+rust-crates: [IO] Int
+rust-crates = do
+  day <- date 2026 12 23
+  a <- date-ordinal day
+  _ <- release day
+  a1 <- is-i64 "rust struct from a constructor, Option: NaiveDate::from_ymd_opt, Datelike::ordinal" 357 a
+  bad <- date 2026 2 30
+  b <- held-ok bad
+  _ <- release bad
+  b1 <- is-true "rust Option None as an empty Held: NaiveDate::from_ymd_opt(2026, 2, 30)" (not b)
+  parsed <- with-text "2024-02-29" (\s -> with-text "%Y-%m-%d" (\f -> date-parse s f))
+  c <- date-year parsed
+  _ <- release parsed
+  c1 <- is-i64 "rust Result Ok: NaiveDate::parse_from_str" 2024 c
+  wrong <- with-text "2023-02-29" (\s -> with-text "%Y-%m-%d" (\f -> date-parse s f))
+  d <- held-ok wrong
+  _ <- release wrong
+  d1 <- is-true "rust Result Err as an empty Held: NaiveDate::parse_from_str" (not d)
+  d2 <- is-error "rust chrono's error kept" "out of range"
+  doc <- with-text "{\"n\": 7, \"s\": \"x\"}" (\t -> json-parse t)
+  n <- with-text "n" (\k -> json-at doc k)
+  e <- json-i64 n
+  _ <- release n
+  e1 <- is-i64 "rust generic function with its type argument, trait method by path: serde_json" 7 e
+  f <- json-text doc
+  _ <- release doc
+  f1 <- text-of f
+  f2 <- is-text "rust Result<String> result: serde_json::to_string" "{\"n\":7,\"s\":\"x\"}" f1
+  broken <- with-text "{" (\t -> json-parse t)
+  g <- held-ok broken
+  _ <- release broken
+  g1 <- is-true "rust serde_json Err as an empty Held" (not g)
+  g2 <- is-error "rust serde_json's error kept" "EOF"
+  digest <- with-text "abc" (\t -> sha256 t)
+  raw <- digest-bytes digest
+  _ <- release digest
+  hex <- py-hex raw
+  _ <- release raw
+  h <- text-of hex
+  h1 <- is-text "rust impl AsRef<[u8]> pinned by a type list, a trait's function: sha2 SHA-256" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" h
+  total [a1, b1, c1, d1, d2, e1, f2, g1, g2, h1]
+
+-- | Values to Python and back.
+python-values: [IO] Int
+python-values = do
+  a <- py-add 40 2
+  a1 <- is-i64 "python I64 to int and back: operator.add" 42 a
+  b <- py-shl 1 64
+  b1 <- is-i64 "python int to I64 modulo 2^64: 1 << 64" 0 b
+  c <- py-shl 1 63
+  c1 <- is-i64 "python int to I64 modulo 2^64: 1 << 63" (-9223372036854775808) c
+  d <- py-add-u64 18446744073709551614 1
+  d1 <- is-i64 "python U64 both ways: operator.add(MAX - 1, 1)" (-1) (wrapping-u64-to-i64 d)
+  _ <- py-add-u64 18446744073709551615 1
+  d2 <- is-error "python int too large for U64 kept for route-error" "int too"
+  e <- py-neg-i8 (-128)
+  e1 <- is-i64 "python int out of I8's range gives its failure value" (-128) (i8-to-i64 e)
+  e2 <- is-error "python OverflowError kept" "too large"
+  f <- py-sqrt 2.25
+  f1 <- is-f64 "python F64 to float and back: math.sqrt" 1.5 f
+  g <- py-sqrt-f32 2.25
+  g1 <- is-f64 "python F32 to float and back: math.sqrt" 1.5 (f32-to-f64 g)
+  h <- py-div 1 0
+  h1 <- is-true "python exception gives F64's failure value, NaN" (is-na-nf64 h)
+  h2 <- is-error "python ZeroDivisionError kept" "division by zero"
+  yes <- py-bool True
+  i <- py-not yes
+  _ <- release yes
+  i1 <- is-i64 "python bool built by py-bool, bool to I64" 0 i
+  j <- with-text "abc" (\t -> py-upper t)
+  j1 <- text-of j
+  j2 <- is-text "python text lent as str, str to held-text: str.upper" "ABC" j1
+  k <- with-bytes (bytes-from-u8s [255, 0]) (\b -> py-hex b)
+  k1 <- text-of k
+  k2 <- is-text "python bytes lent as bytes: bytes.hex" "ff00" k1
+  l <- with-text "ff" (\t -> py-fromhex t)
+  l1 <- held-text l
+  l2 <- is-true "python bytes not UTF-8 give no text" (l1 == None)
+  l3 <- bytes-of l
+  l4 <- is-true "python bytes to held-bytes" (l3 == Some (bytes-from-u8s [255]))
+  m <- py-list-i64 [1, 2, 3]
+  m1 <- py-sum m
+  m2 <- py-len m
+  m3 <- py-item-i64 m 2
+  _ <- release m
+  m4 <- is-i64 "python list of int built by py-list-i64: sum" 6 m1
+  m5 <- is-i64 "python len: py-len" 3 m2
+  m6 <- is-i64 "python list item to I64: py-item-i64" 3 m3
+  n <- py-list-f64 [0.5, 0.25]
+  n1 <- py-fsum n
+  _ <- release n
+  n2 <- is-f64 "python list of float built by py-list-f64: math.fsum" 0.75 n1
+  o <- py-list-text ["a", "b"]
+  sep <- py-str "-"
+  o1 <- py-join sep o
+  _ <- release sep
+  o2 <- text-of o1
+  o3 <- is-text "python list of str built by py-list-text: str.join" "a-b" o2
+  tuple <- py-tuple o
+  _ <- release o
+  p <- py-len tuple
+  _ <- release tuple
+  p1 <- is-i64 "python tuple built by py-tuple" 2 p
+  dict <- kwargs
+  _ <- kw-i64 dict "a" 1
+  q <- py-key dict "a"
+  q1 <- int-of q
+  _ <- release q
+  q2 <- is-i64 "python dict built by kwargs and kw-i64, read by py-key" 1 q1
+  missing <- py-key dict "zz"
+  r <- held-ok missing
+  _ <- release missing
+  r1 <- is-true "python KeyError gives an empty Held" (not r)
+  r2 <- is-error "python KeyError kept" "zz"
+  s <- with-text "zz" (\k -> py-get dict k)
+  _ <- release dict
+  s1 <- is-i64 "python None to I64 gives its failure value: dict.get" failed-i64 s
+  unsorted <- py-list-i64 [2, 1]
+  t <- py-sort-in-place unsorted
+  t1 <- held-ok t
+  t2 <- py-is-none t
+  _ <- release t
+  _ <- release unsorted
+  t3 <- is-true "python None to Held is held, and py-is-none says so: list.sort" (t1 && t2)
+  ints <- py-list-i64 [1, 2, 3]
+  int32 <- py-str "int32"
+  u <- np-array ints int32
+  _ <- release int32
+  u1 <- np-sum u
+  u2 <- bytes-of u
+  u3 <- is-i64 "python numpy array from a list and a dtype keyword: numpy.array(dtype=)" 6 u1
+  u4 <- is-true "python numpy array to held-bytes: tobytes()" (case u2 of
+                                                                    Some b -> eq-i64 (bytes-len-i64 b) 12
+                                                                    None -> False)
+  le64 <- py-str "<i8"
+  v <- with-bytes (string-to-bytes "abcdefgh") (\b -> np-frombuffer b le64)
+  _ <- release le64
+  v1 <- np-sum v
+  _ <- release v
+  v2 <- is-i64 "python numpy array over Cinch bytes: numpy.frombuffer(dtype=)" 7523094288207667809 v1
+  int16 <- pa-int16
+  w <- pa-array ints int16
+  _ <- release ints
+  w1 <- pc-sum w
+  w2 <- as-py w1
+  _ <- release w1
+  _ <- release w
+  w3 <- is-i64 "python pyarrow array from a list and a type keyword: pyarrow.array(type=)" 6 w2
+  empty <- py-list-i64 []
+  x <- pa-array empty int16
+  _ <- release empty
+  _ <- release int16
+  x1 <- pc-sum x
+  x2 <- as-py x1
+  _ <- release x1
+  x3 <- pc-sum-min x 0
+  x4 <- as-py x3
+  _ <- release x3
+  _ <- release x
+  x5 <- is-i64 "python keyword left to its default: pyarrow.compute.sum([]) is null" failed-i64 x2
+  x6 <- is-i64 "python fixed keyword: pyarrow.compute.sum([], min_count=0)" 0 x4
+  total [a1, b1, c1, d1, d2, e1, e2, f1, g1, h1, h2, i1, j2, k2, l2, l4, m4, m5, m6, n2, o3, p1, q2, r1, r2, s1, t3, u3, u4, v2, w3, x5, x6]
+
+-- | Keyword calls.
+python-keywords: [IO] Int
+python-keywords = do
+  a <- with-text "ff" (\t -> int-base t 16)
+  a1 <- is-i64 "keyword: int(\"ff\", base=16)" 255 a
+  b <- with-text "ff" (\t -> int-bse t 16)
+  b1 <- is-i64 "unknown keyword gives the failure value: int(\"ff\", bse=16)" failed-i64 b
+  b2 <- is-error "unknown keyword's TypeError kept" "bse"
+  xs <- py-list-i64 [3, 1, 2]
+  skip <- omit
+  yes <- py-bool True
+  c <- sorted xs skip yes
+  c1 <- py-item-i64 c 0
+  _ <- release c
+  c2 <- is-i64 "keyword-only arguments, omit leaves key= to its default: sorted(xs, reverse=True)" 3 c1
+  nothing <- held-none
+  no <- py-bool False
+  d <- sorted xs nothing no
+  d1 <- py-item-i64 d 0
+  _ <- release d
+  d2 <- is-i64 "keyword given None by held-none: sorted(xs, key=None, reverse=False)" 1 d1
+  e <- with-text "ff" (\t -> with-text "x" (\base -> int-base-text t base))
+  e1 <- is-i64 "keyword of the wrong type gives the failure value: int(\"ff\", base=\"x\")" failed-i64 e
+  e2 <- is-error "its TypeError kept" "'str' object cannot be interpreted as an integer"
+  obj <- kwargs
+  _ <- kw-i64 obj "b" 1
+  _ <- kw-i64 obj "a" 2
+  f <- dumps-indent obj nothing
+  f1 <- text-of f
+  f2 <- is-text "keyword None: json.dumps(obj, indent=None)" "{\"b\": 1, \"a\": 2}" f1
+  g <- dumps-indent obj skip
+  g1 <- text-of g
+  g2 <- is-text "keyword omitted: json.dumps(obj)" "{\"b\": 1, \"a\": 2}" g1
+  options <- kwargs
+  _ <- kw-bool options "sort_keys" True
+  _ <- kw-text options "separators" ","
+  h <- dumps-kw obj options
+  h1 <- held-ok h
+  _ <- release h
+  h2 <- is-true "a ** mapping with a wrong value gives an empty Held" (not h1)
+  h3 <- is-error "its error kept" "unpack"
+  sorting <- kwargs
+  _ <- kw-bool sorting "sort_keys" True
+  i <- dumps-kw obj sorting
+  i1 <- text-of i
+  i2 <- is-text "** mapping built by kwargs and kw-bool: json.dumps(obj, **{sort_keys: True})" "{\"a\": 2, \"b\": 1}" i1
+  j <- dumps-both obj 0 sorting
+  _ <- release sorting
+  j1 <- text-of j
+  j2 <- is-text "fixed keyword and ** together: json.dumps(obj, indent=0, sort_keys=True)" "{\n\"a\": 2,\n\"b\": 1\n}" j1
+  twice <- kwargs
+  _ <- kw-i64 twice "indent" 2
+  k <- dumps-both obj 0 twice
+  _ <- release twice
+  k1 <- held-ok k
+  _ <- release k
+  k2 <- is-true "a keyword named twice gives an empty Held" (not k1)
+  k3 <- is-error "its TypeError kept" "multiple values for keyword argument 'indent'"
+  l <- dumps-both obj 1 skip
+  l1 <- text-of l
+  l2 <- is-text "omit for ** adds no keywords: json.dumps(obj, indent=1)" "{\n \"b\": 1,\n \"a\": 2\n}" l1
+  _ <- release obj
+  m <- py-max xs
+  m1 <- is-i64 "* spreads a sequence: max(*xs)" 3 m
+  n <- with-text "a b c" (\t -> split t 1)
+  n1 <- py-len n
+  _ <- release n
+  n2 <- is-i64 "method with a keyword: \"a b c\".split(maxsplit=1)" 2 n1
+  o <- py-abs skip
+  o1 <- held-ok o
+  _ <- release o
+  o2 <- is-true "omit as a positional argument gives an empty Held" (not o1)
+  o3 <- is-error "its TypeError kept" "omit was passed as a positional argument"
+  _ <- release xs
+  _ <- release skip
+  _ <- release nothing
+  _ <- release yes
+  _ <- release no
+  total [a1, b1, b2, c2, d2, e1, e2, f2, g2, h2, h3, i2, j2, k2, k3, l2, m1, n2, o2, o3]
+
+main: [IO] Int
+main = do
+  a <- rust-scalars
+  b <- rust-held
+  c <- rust-crates
+  d <- python-values
+  e <- python-keywords
+  let failed = a + b + c + d + e
+  _ <- say (string-concat-all ["routes/types.cinch: ", string-from-int failed, " checks failed"])
+  failed

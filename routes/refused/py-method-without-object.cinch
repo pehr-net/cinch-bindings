@@ -1,0 +1,18 @@
+-- | A route import refused when it is built (`expect`) or stopped when it runs
+-- (`expect-run`): `infra/stage3.py routes` builds each file here and passes when the build or
+-- the run fails with a message holding the text below, which names the import.
+--
+-- expect: one of which is the object whose method is called
+
+import data/core
+import data/machine
+import route/held
+
+foreign import ccall "py:.split(sep=)" split: Held -> [IO] Held
+
+main: [IO] Int
+main = do
+  n <- held-none
+  r <- split n
+  _ <- release r
+  0
