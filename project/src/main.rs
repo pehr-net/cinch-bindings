@@ -14,7 +14,8 @@
 //!
 //!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
 //!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports]
-//!                   [--lib shared|static] ENTRY [--run [-- ARGS...]]
+//!                   [--lib shared|static]... [--route rust|python|all]... [--package-version V]
+//!                   ENTRY [--run [-- ARGS...]]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
 //! `base.cpk`, and the library object and runtime archive its `base-objects.json` names.
@@ -28,10 +29,18 @@
 //! `--lib shared` builds `OUT/lib<stem>.so` instead of an executable, `--lib static`
 //! `OUT/lib<stem>.a` (the stem's hyphens become underscores), from an entry with
 //! `foreign export ccall` declarations and no `main`: the caller supplies `main`. Every
-//! object is position-independent; the library's only global symbols are its exports,
-//! so the runtime's Rust symbols (its allocator among them) never meet a Rust caller's;
-//! and a constructor tells the runtime the program counts references, as a generated
-//! `main` does. project/README.md, "Library mode", gives the rule a caller keeps.
+//! object is position-independent and the library has no text relocations; its only global
+//! symbols are its exports, so the runtime's Rust symbols (its allocator among them) never
+//! meet a Rust caller's; and a constructor tells the runtime the program counts references,
+//! as a generated `main` does. Beside the library goes `OUT/lib<stem>.exports.json`, each
+//! export's C signature and the arguments a caller passes, read from the program's own
+//! declarations (exports.rs). project/README.md, "Library mode", gives the rule a caller keeps.
+//!
+//! `--route` builds for a language: `rust` the static library and manifest a crate's build
+//! script links (project/rust/), `python` the shared library packed as a wheel,
+//! `OUT/wheels/<stem>-<V>-py3-none-<platform>.whl` (`--package-version`, 0.0.0 unless
+//! given), whose `__init__.py` is project/python/cinch_library.py; `all` both.
+//! project/README.md, "Routes", says what each gives a caller.
 //!
 //! Built with the `scalar-imports` feature, a build at `--opt` 1 or more gives LLVM the
 //! standard library's scalar implementations (a primitive such as `wrapping-add-i64`, a
@@ -44,6 +53,8 @@
 //! `LTO_LINK`), so a small function one module exports inlines into its callers as it would
 //! inside one module. Stage 3 compiles a module at a time and otherwise leaves every call
 //! between a program's modules out of line. `--no-lto` links plain objects, to measure.
+mod exports;
+
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
     json,
@@ -74,7 +85,9 @@ struct Args {
     lto: bool,
     #[cfg_attr(not(feature = "scalar-imports"), allow(dead_code))]
     scalar_imports: bool,
-    lib: Option<Lib>,
+    libs: Vec<Lib>,
+    wheel: bool,
+    package_version: String,
     program_args: Vec<String>,
 }
 
@@ -85,7 +98,7 @@ enum Lib {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static]... [--route rust|python|all]... [--package-version V] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -97,7 +110,7 @@ fn parse_args() -> Args {
     let mut keep = false;
     let mut lto = true;
     let mut scalar_imports = true;
-    let mut lib = None;
+    let (mut libs, mut wheel, mut package_version) = (vec![], false, "0.0.0".to_owned());
     while let Some(w) = words.next() {
         let mut value = || words.next().unwrap_or_else(|| usage());
         match w.as_str() {
@@ -112,22 +125,35 @@ fn parse_args() -> Args {
             "--keep" => keep = true,
             "--no-lto" => lto = false,
             "--no-scalar-imports" => scalar_imports = false,
-            "--lib" => {
-                lib = Some(match value().as_str() {
-                    "shared" => Lib::Shared,
-                    "static" => Lib::Static,
-                    _ => usage(),
-                })
-            }
+            "--lib" => libs.push(match value().as_str() {
+                "shared" => Lib::Shared,
+                "static" => Lib::Static,
+                _ => usage(),
+            }),
+            "--route" => match value().as_str() {
+                "rust" => libs.push(Lib::Static),
+                "python" => {
+                    libs.push(Lib::Shared);
+                    wheel = true
+                }
+                "all" => {
+                    libs.extend([Lib::Static, Lib::Shared]);
+                    wheel = true
+                }
+                _ => usage(),
+            },
+            "--package-version" => package_version = value(),
             "--" => program_args = words.by_ref().collect(),
             _ if w.starts_with('-') || entry.is_some() => usage(),
             _ => entry = Some(PathBuf::from(w)),
         }
     }
+    libs.sort_by_key(|l| *l as u8);
+    libs.dedup();
     match (stage, root, out, entry) {
-        (Some(stage), Some(root), Some(out), Some(entry)) if !(run && lib.is_some()) => {
-            Args { stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, lib, program_args }
-        }
+        (Some(stage), Some(root), Some(out), Some(entry)) if !(run && !libs.is_empty()) => Args {
+            stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, libs, wheel, package_version, program_args,
+        },
         _ => usage(),
     }
 }
@@ -179,7 +205,7 @@ fn project_files(
 }
 
 /// The library object and runtime archive the stage's `base-objects.json` names, and its target.
-fn base_inputs(stage: &Path) -> Result<(String, PathBuf, PathBuf), String> {
+fn base_inputs(stage: &Path) -> Result<(String, PathBuf, PathBuf, String), String> {
     let path = stage.join("base-objects.json");
     let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let doc = json::parse(&text).map_err(|e| format!("{}: {}", path.display(), e.0))?;
@@ -187,7 +213,7 @@ fn base_inputs(stage: &Path) -> Result<(String, PathBuf, PathBuf), String> {
         doc.as_object().and_then(|o| o.get(k)).and_then(|v| v.as_str()).map(str::to_owned)
             .ok_or_else(|| format!("{}: no {k}", path.display()))
     };
-    Ok((field("target")?, field("object")?.into(), field("runtime_archive")?.into()))
+    Ok((field("target")?, field("object")?.into(), field("runtime_archive")?.into(), field("object_sha256")?))
 }
 
 /// Clang flags and link flags for a ThinLTO build. LLVM's default limits (an import of 100
@@ -210,7 +236,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     fs::create_dir_all(&a.out).map_err(|e| format!("create {}: {e}", a.out.display()))?;
     let out = abs(&a.out)?;
     let clang = env::var("CINCH_CLANG").unwrap_or_else(|_| "clang".into());
-    let (target, object, runtime) = base_inputs(&stage)?;
+    let (target, object, runtime, object_sha) = base_inputs(&stage)?;
     let base = Base::from_files(&target, &stage.join("base.cpk"), &object, &runtime, &out.join("base"), &clang)?;
     #[cfg(feature = "scalar-imports")]
     let base = if a.opt > 0 && a.scalar_imports { base.import_scalars(&clang)? } else { base };
@@ -243,7 +269,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
             clang_flags: lto
                 .iter()
                 .flat_map(|_| LTO_COMPILE.iter().map(|f| f.to_string()))
-                .chain(a.lib.map(|_| "-fPIC".to_owned()))
+                .chain((!a.libs.is_empty()).then(|| "-fPIC".to_owned()))
                 .chain(a.clang_flag.iter().cloned())
                 .collect(),
             output_bin: None,
@@ -252,22 +278,22 @@ fn build(a: &Args) -> Result<PathBuf, String> {
             compare_modules: None,
             compare_main_ir: None,
             target_triple: None,
-            skip_link: a.lib.is_some(),
+            skip_link: !a.libs.is_empty(),
             link_flags: lto
                 .iter()
                 .flat_map(|level| LTO_LINK.iter().map(|f| f.to_string()).chain([format!("-O{level}")]))
-                .chain(a.lib.is_none().then(|| "-no-pie".to_owned()))
+                .chain(a.libs.is_empty().then(|| "-no-pie".to_owned()))
                 .chain(a.link.iter().cloned())
                 .collect(),
         },
     )?;
-    let exe = match a.lib {
-        None => {
-            let exe = out.join(stem);
-            fs::copy(&pass.executable, &exe).map_err(|e| format!("copy executable: {e}"))?;
-            exe
-        }
-        Some(kind) => link_library(a, kind, &out, &runtime, lto, stem, &exports(&files_sources))?,
+    let exe = if a.libs.is_empty() {
+        let exe = out.join(stem);
+        fs::copy(&pass.executable, &exe).map_err(|e| format!("copy executable: {e}"))?;
+        exe
+    } else {
+        let base = Pic { object: &object, sha: &object_sha, target: &target };
+        link_library(a, &out, &runtime, &base, lto, stem, &exports::exports(&files_sources))?
     };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",
@@ -278,19 +304,6 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe.display()
     );
     Ok(exe)
-}
-
-/// The C symbols the sources export: the quoted name of each `foreign export ccall` line.
-fn exports(sources: &[String]) -> Vec<String> {
-    let mut names: Vec<String> = sources
-        .iter()
-        .flat_map(|s| s.lines())
-        .filter_map(|l| l.trim_start().strip_prefix("foreign export ccall \""))
-        .filter_map(|rest| rest.split('"').next().map(str::to_owned))
-        .collect();
-    names.sort();
-    names.dedup();
-    names
 }
 
 /// The constructor every library carries (`library-init.c`), compiled once per build.
@@ -306,12 +319,70 @@ fn run(argv: &[String], what: &str) -> Result<(), String> {
     Err(format!("{what} failed:\n{tail}"))
 }
 
+/// The standard library object a library links: the stage's own, or, where it carries
+/// absolute addresses in code, a copy compiled once from its IR without them.
+struct Pic<'a> {
+    object: &'a Path,
+    sha: &'a str,
+    target: &'a str,
+}
+
+/// The prefix data of an apply stub in the library object's IR (`<name>.app`): a magic word
+/// and the absolute address of its tail-call twin, which a caller of an unknown function
+/// reads to enter the twin (the seed's codegen, `stub_def`). An absolute address in code is
+/// a text relocation in a position-independent library, so the copy a library links has both
+/// words zero: no caller matches the magic and every one takes the ordinary call, as the
+/// seed's codegen arranges itself for a `--shared` build (`tail_apply`).
+const STUB_PREFIX: &str = " prefix <{ i64, i64 }> <{ i64 ";
+const STUB_PREFIX_CLEARED: &str = " prefix <{ i64, i64 }> <{ i64 0, i64 0 }>";
+
+/// `pic.object`, or the copy without stub prefix addresses, compiled from the `library.ll`
+/// beside it into `cache` and kept there, keyed by the object's hash, for every later build.
+fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
+    let ll = pic.object.with_file_name("library.ll");
+    let object = cache.join(format!("library-pic-{}.o", &pic.sha[..16.min(pic.sha.len())]));
+    if object.is_file() {
+        return Ok(object);
+    }
+    let ir = fs::read_to_string(&ll).map_err(|e| format!("read {}: {e}", ll.display()))?;
+    let (mut cleared, mut rest, mut stubs) = (String::with_capacity(ir.len()), ir.as_str(), 0);
+    while let Some(at) = rest.find(STUB_PREFIX) {
+        let body = at + STUB_PREFIX.len();
+        let end = rest[body..].find("}>").map(|e| body + e + 2).ok_or("library.ll: an unclosed stub prefix")?;
+        cleared.push_str(&rest[..at]);
+        cleared.push_str(STUB_PREFIX_CLEARED);
+        rest = &rest[end..];
+        stubs += 1;
+    }
+    if stubs == 0 {
+        return Ok(pic.object.to_owned());
+    }
+    cleared.push_str(rest);
+    fs::create_dir_all(cache).map_err(|e| format!("create {}: {e}", cache.display()))?;
+    let source = cache.join("library-pic.ll");
+    fs::write(&source, cleared).map_err(|e| format!("write {}: {e}", source.display()))?;
+    let started = Instant::now();
+    let partial = object.with_extension("partial");
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    // As the seed assembles the library object (`-O2`, a section per unit), position-independent.
+    run(
+        &[clang.into(), "-target".into(), pic.target.into(), "-O2".into(), "-fPIC".into(), "-ffunction-sections".into(),
+          "-fdata-sections".into(), "-Wno-override-module".into(), "-c".into(), s(&source), "-o".into(), s(&partial)],
+        "compile the library object without stub addresses",
+    )?;
+    fs::rename(&partial, &object).map_err(|e| format!("rename {}: {e}", partial.display()))?;
+    let _ = fs::remove_file(&source);
+    eprintln!("cinch-project: library object: {stubs} stub prefixes cleared, {:.1} s -> {}", started.elapsed().as_secs_f64(), object.display());
+    Ok(object)
+}
+
 /// Link the pass's objects (`pass/link-objects.json`), the library object, the runtime
-/// archive and the constructor into `OUT/lib<stem>.so` or `.a`, its exports its only
-/// global symbols: both are one relocatable object with every other symbol made local, so a
-/// Rust caller's own allocator and std never meet the runtime's. `--link` arguments go to a
-/// shared library's link; a static library's caller links what it needs.
-fn link_library(a: &Args, kind: Lib, out: &Path, runtime: &Path, lto: Option<usize>, stem: &str, exports: &[String]) -> Result<PathBuf, String> {
+/// archive and the constructor into `OUT/lib<stem>.so` and `.a`, as `a.libs` asks, their
+/// exports their only global symbols: both come from one relocatable object with every other
+/// symbol made local, so a Rust caller's own allocator and std never meet the runtime's.
+/// `--link` arguments go to a shared library's link; a static library's caller links what it
+/// needs. Beside them goes the exports manifest, and with `--route python` the wheel.
+fn link_library(a: &Args, out: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export]) -> Result<PathBuf, String> {
     if exports.is_empty() {
         return Err("--lib: the entry and its modules declare no `foreign export ccall`".into());
     }
@@ -321,7 +392,6 @@ fn link_library(a: &Args, kind: Lib, out: &Path, runtime: &Path, lto: Option<usi
     let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let doc = json::parse(&text).map_err(|e| format!("{}: {}", path.display(), e.0))?;
     let doc = doc.as_object().ok_or_else(|| format!("{}: not an object", path.display()))?;
-    let base_object = doc.get("base_object").and_then(|v| v.as_str()).ok_or("link-objects.json: no base_object")?;
     let mut objects: Vec<String> = doc
         .get("objects")
         .and_then(|v| v.as_array())
@@ -338,7 +408,7 @@ fn link_library(a: &Args, kind: Lib, out: &Path, runtime: &Path, lto: Option<usi
     let s = |p: &Path| p.to_string_lossy().into_owned();
     run(&[clang.clone(), "-c".into(), "-fPIC".into(), "-O2".into(), s(&init_c), "-o".into(), s(&init_o)], "compile library-init.c")?;
     objects.push(s(&init_o));
-    objects.push(base_object.to_owned());
+    objects.push(s(&pic_object(base, &out.join("base"), &clang)?));
     let name = format!("lib{}", stem.replace('-', "_"));
     let started = Instant::now();
     // One relocatable object first, ld.lld -r running ThinLTO over bitcode inputs and
@@ -359,30 +429,73 @@ fn link_library(a: &Args, kind: Lib, out: &Path, runtime: &Path, lto: Option<usi
     argv.extend([s(runtime), "-o".into(), s(&merged)]);
     run(&argv, "merge the library's objects")?;
     let keep = lib_dir.join("exports.txt");
-    fs::write(&keep, exports.join("\n") + "\n").map_err(|e| format!("write {}: {e}", keep.display()))?;
+    let symbols: Vec<&str> = exports.iter().map(|e| e.symbol.as_str()).collect();
+    fs::write(&keep, symbols.join("\n") + "\n").map_err(|e| format!("write {}: {e}", keep.display()))?;
     run(&["llvm-objcopy".into(), format!("--keep-global-symbols={}", s(&keep)), s(&merged)], "localize the library's symbols")?;
-    let lib = match kind {
-        Lib::Shared => {
-            let lib = out.join(format!("{name}.so"));
-            // Stage 3 puts an absolute pointer in each closure entry's prefix data, inside
-            // .text (`prefix <{ i64, i64 }> <{ tag, ptrtoint @tapp }>`), which no PIC flag
-            // makes relative: the library is linked with text relocations (`-z notext`).
-            let mut argv = vec![clang, "-shared".into(), "-fuse-ld=lld".into(), "-Wl,--gc-sections".into(), "-Wl,-z,notext".into()];
-            argv.extend([s(&merged), "-o".into(), s(&lib)]);
-            argv.extend(["-ldl".into(), "-lpthread".into(), "-lm".into()]);
-            argv.extend(a.link.iter().cloned());
-            run(&argv, "link the shared library")?;
-            lib
-        }
-        Lib::Static => {
-            let lib = out.join(format!("{name}.a"));
-            let _ = fs::remove_file(&lib);
-            run(&["llvm-ar".into(), "rcs".into(), s(&lib), s(&merged)], "archive the static library")?;
-            lib
-        }
-    };
-    eprintln!("cinch-project: {name}: exports {} ({:.1} s to link)", exports.join(", "), started.elapsed().as_secs_f64());
-    Ok(lib)
+    let mut built = vec![];
+    for kind in &a.libs {
+        built.push(match kind {
+            Lib::Shared => {
+                let lib = out.join(format!("{name}.so"));
+                // lld refuses a text relocation in a shared library unless told `-z notext`,
+                // which this link never says: a library that links has none.
+                let mut argv = vec![clang.clone(), "-shared".into(), "-fuse-ld=lld".into(), "-Wl,--gc-sections".into()];
+                argv.extend([s(&merged), "-o".into(), s(&lib)]);
+                argv.extend(["-ldl".into(), "-lpthread".into(), "-lm".into()]);
+                argv.extend(a.link.iter().cloned());
+                run(&argv, "link the shared library")?;
+                ("shared", lib)
+            }
+            Lib::Static => {
+                let lib = out.join(format!("{name}.a"));
+                let _ = fs::remove_file(&lib);
+                run(&["llvm-ar".into(), "rcs".into(), s(&lib), s(&merged)], "archive the static library")?;
+                ("static", lib)
+            }
+        });
+    }
+    let files: Vec<(&str, String)> = built
+        .iter()
+        .map(|(kind, lib)| (*kind, lib.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()))
+        .collect();
+    let manifest = out.join(format!("{name}.exports.json"));
+    let doc = exports::manifest(stem, &files, exports);
+    fs::write(&manifest, doc.to_pretty() + "\n").map_err(|e| format!("write {}: {e}", manifest.display()))?;
+    let names: Vec<String> = exports.iter().map(|e| e.name()).collect();
+    eprintln!("cinch-project: {name}: exports {} ({:.1} s to link)", names.join(", "), started.elapsed().as_secs_f64());
+    if a.wheel {
+        let shared = built.iter().find(|(k, _)| *k == "shared").map(|(_, l)| l).ok_or("--route python: no shared library")?;
+        wheel(a, out, base.target, stem, shared, &manifest)?;
+    }
+    Ok(built.into_iter().next().map(|(_, l)| l).unwrap_or(manifest))
+}
+
+/// The fixed files of the Python route: the package's `__init__.py` and the script that packs
+/// a wheel (project/python/).
+const PYTHON_LOADER: &str = include_str!("../python/cinch_library.py");
+const PYTHON_WHEEL: &str = include_str!("../python/wheel.py");
+
+/// `OUT/wheels/<stem>-<version>-py3-none-<platform>.whl`, packed by Python's own zipfile
+/// (`CINCH_PYTHON`, `python3` unless set), its platform tag from the target triple.
+fn wheel(a: &Args, out: &Path, target: &str, stem: &str, shared: &Path, manifest: &Path) -> Result<PathBuf, String> {
+    let arch = target.split('-').next().unwrap_or("x86_64");
+    let platform = if target.contains("linux") { format!("linux_{arch}") } else { return Err(format!("--route python: no wheel platform tag for {target}")) };
+    let dir = out.join("python");
+    fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let (loader, packer) = (dir.join("cinch_library.py"), dir.join("wheel.py"));
+    fs::write(&loader, PYTHON_LOADER).map_err(|e| format!("write {}: {e}", loader.display()))?;
+    fs::write(&packer, PYTHON_WHEEL).map_err(|e| format!("write {}: {e}", packer.display()))?;
+    let python = env::var("CINCH_PYTHON").unwrap_or_else(|_| "python3".into());
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let name = stem.replace('-', "_");
+    run(
+        &[python, "-I".into(), s(&packer), s(&out.join("wheels")), name.clone(), a.package_version.clone(), platform.clone(),
+          s(&loader), s(shared), s(manifest)],
+        "pack the wheel",
+    )?;
+    let wheel = out.join("wheels").join(format!("{name}-{}-py3-none-{platform}.whl", a.package_version));
+    eprintln!("cinch-project: {}", wheel.display());
+    Ok(wheel)
 }
 
 fn main() {
