@@ -13,8 +13,8 @@
 //! It goes when upstream ships a project build for Stage 3.
 //!
 //!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
-//!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] ENTRY
-//!                   [--run [-- ARGS...]]
+//!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports]
+//!                   [--lib shared|static] ENTRY [--run [-- ARGS...]]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
 //! `base.cpk`, and the library object and runtime archive its `base-objects.json` names.
@@ -24,6 +24,14 @@
 //! seed's `--native-object` takes one. Each `--clang-flag` is handed to clang when it
 //! compiles a module's IR to an object (`-flto=thin`, say, with the link flags ThinLTO needs).
 //! `--keep` leaves each module's work, its LLVM IR (`unit.ll`) among it, under `OUT/pass`.
+//!
+//! `--lib shared` builds `OUT/lib<stem>.so` instead of an executable, `--lib static`
+//! `OUT/lib<stem>.a` (the stem's hyphens become underscores), from an entry with
+//! `foreign export ccall` declarations and no `main`: the caller supplies `main`. Every
+//! object is position-independent; the library's only global symbols are its exports,
+//! so the runtime's Rust symbols (its allocator among them) never meet a Rust caller's;
+//! and a constructor tells the runtime the program counts references, as a generated
+//! `main` does. project/README.md, "Library mode", gives the rule a caller keeps.
 //!
 //! Built with the `scalar-imports` feature, a build at `--opt` 1 or more gives LLVM the
 //! standard library's scalar implementations (a primitive such as `wrapping-add-i64`, a
@@ -66,11 +74,18 @@ struct Args {
     lto: bool,
     #[cfg_attr(not(feature = "scalar-imports"), allow(dead_code))]
     scalar_imports: bool,
+    lib: Option<Lib>,
     program_args: Vec<String>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Lib {
+    Shared,
+    Static,
+}
+
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -82,6 +97,7 @@ fn parse_args() -> Args {
     let mut keep = false;
     let mut lto = true;
     let mut scalar_imports = true;
+    let mut lib = None;
     while let Some(w) = words.next() {
         let mut value = || words.next().unwrap_or_else(|| usage());
         match w.as_str() {
@@ -96,14 +112,21 @@ fn parse_args() -> Args {
             "--keep" => keep = true,
             "--no-lto" => lto = false,
             "--no-scalar-imports" => scalar_imports = false,
+            "--lib" => {
+                lib = Some(match value().as_str() {
+                    "shared" => Lib::Shared,
+                    "static" => Lib::Static,
+                    _ => usage(),
+                })
+            }
             "--" => program_args = words.by_ref().collect(),
             _ if w.starts_with('-') || entry.is_some() => usage(),
             _ => entry = Some(PathBuf::from(w)),
         }
     }
     match (stage, root, out, entry) {
-        (Some(stage), Some(root), Some(out), Some(entry)) => {
-            Args { stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, program_args }
+        (Some(stage), Some(root), Some(out), Some(entry)) if !(run && lib.is_some()) => {
+            Args { stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, lib, program_args }
         }
         _ => usage(),
     }
@@ -170,13 +193,13 @@ fn base_inputs(stage: &Path) -> Result<(String, PathBuf, PathBuf), String> {
 /// Clang flags and link flags for a ThinLTO build. LLVM's default limits (an import of 100
 /// instructions, an inline threshold of 225) leave a reader's bounds-checked load, cold paths
 /// and all, as a call; at 2000 cinch-flatbuffers' reader bench runs in 0.06 s against 0.13 s,
-/// with the same build time and a binary 0.5% larger. The library object is not
-/// position-independent, so the program links `-no-pie`.
+/// with the same build time and a binary 0.5% larger. An executable links `-no-pie`; a
+/// library is position-independent (`--lib`), which the library object, free of absolute
+/// 32-bit relocations, allows.
 const LTO_COMPILE: &[&str] = &["-flto=thin"];
 const LTO_LINK: &[&str] = &[
     "-flto=thin",
     "-fuse-ld=lld",
-    "-no-pie",
     "-Wl,-mllvm,-import-instr-limit=2000",
     "-Wl,-mllvm,-inline-threshold=2000",
 ];
@@ -194,6 +217,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     let base_names = base_modules(&stage.join("base.cpk"))?;
     let stdlib = stage.join("../../../packages/stdlib");
     let files = project_files(&root, &stdlib, &base_names, &entry)?;
+    let files_sources: Vec<String> = files.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
     let modules = files.len();
     let graph = module_build::module_graph(files)?;
     let shared = bootstrap::resolve_shared_cache();
@@ -216,23 +240,35 @@ fn build(a: &Args) -> Result<PathBuf, String> {
             keep: a.keep,
             publish_interfaces: false,
             clang,
-            clang_flags: lto.iter().flat_map(|_| LTO_COMPILE.iter().map(|f| f.to_string())).chain(a.clang_flag.iter().cloned()).collect(),
+            clang_flags: lto
+                .iter()
+                .flat_map(|_| LTO_COMPILE.iter().map(|f| f.to_string()))
+                .chain(a.lib.map(|_| "-fPIC".to_owned()))
+                .chain(a.clang_flag.iter().cloned())
+                .collect(),
             output_bin: None,
             extra_roots: vec![],
             prebuilt_stage: None,
             compare_modules: None,
             compare_main_ir: None,
             target_triple: None,
-            skip_link: false,
+            skip_link: a.lib.is_some(),
             link_flags: lto
                 .iter()
                 .flat_map(|level| LTO_LINK.iter().map(|f| f.to_string()).chain([format!("-O{level}")]))
+                .chain(a.lib.is_none().then(|| "-no-pie".to_owned()))
                 .chain(a.link.iter().cloned())
                 .collect(),
         },
     )?;
-    let exe = out.join(stem);
-    fs::copy(&pass.executable, &exe).map_err(|e| format!("copy executable: {e}"))?;
+    let exe = match a.lib {
+        None => {
+            let exe = out.join(stem);
+            fs::copy(&pass.executable, &exe).map_err(|e| format!("copy executable: {e}"))?;
+            exe
+        }
+        Some(kind) => link_library(a, kind, &out, &runtime, lto, stem, &exports(&files_sources))?,
+    };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",
         base_names.len(),
@@ -242,6 +278,111 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe.display()
     );
     Ok(exe)
+}
+
+/// The C symbols the sources export: the quoted name of each `foreign export ccall` line.
+fn exports(sources: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = sources
+        .iter()
+        .flat_map(|s| s.lines())
+        .filter_map(|l| l.trim_start().strip_prefix("foreign export ccall \""))
+        .filter_map(|rest| rest.split('"').next().map(str::to_owned))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The constructor every library carries (`library-init.c`), compiled once per build.
+const LIBRARY_INIT: &str = include_str!("library-init.c");
+
+fn run(argv: &[String], what: &str) -> Result<(), String> {
+    let out = Command::new(&argv[0]).args(&argv[1..]).output().map_err(|e| format!("{what}: {}: {e}", argv[0]))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let log = String::from_utf8_lossy(&out.stderr);
+    let tail: String = log.chars().rev().take(3000).collect::<Vec<_>>().into_iter().rev().collect();
+    Err(format!("{what} failed:\n{tail}"))
+}
+
+/// Link the pass's objects (`pass/link-objects.json`), the library object, the runtime
+/// archive and the constructor into `OUT/lib<stem>.so` or `.a`, its exports its only
+/// global symbols: both are one relocatable object with every other symbol made local, so a
+/// Rust caller's own allocator and std never meet the runtime's. `--link` arguments go to a
+/// shared library's link; a static library's caller links what it needs.
+fn link_library(a: &Args, kind: Lib, out: &Path, runtime: &Path, lto: Option<usize>, stem: &str, exports: &[String]) -> Result<PathBuf, String> {
+    if exports.is_empty() {
+        return Err("--lib: the entry and its modules declare no `foreign export ccall`".into());
+    }
+    let clang = env::var("CINCH_CLANG").unwrap_or_else(|_| "clang".into());
+    let pass = out.join("pass");
+    let path = pass.join("link-objects.json");
+    let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let doc = json::parse(&text).map_err(|e| format!("{}: {}", path.display(), e.0))?;
+    let doc = doc.as_object().ok_or_else(|| format!("{}: not an object", path.display()))?;
+    let base_object = doc.get("base_object").and_then(|v| v.as_str()).ok_or("link-objects.json: no base_object")?;
+    let mut objects: Vec<String> = doc
+        .get("objects")
+        .and_then(|v| v.as_array())
+        .ok_or("link-objects.json: no objects")?
+        .iter()
+        .filter_map(|v| v.as_str())
+        .map(|o| pass.join(o).to_string_lossy().into_owned())
+        .collect();
+    let lib_dir = out.join("lib");
+    fs::create_dir_all(&lib_dir).map_err(|e| format!("create {}: {e}", lib_dir.display()))?;
+    let init_c = lib_dir.join("library-init.c");
+    let init_o = lib_dir.join("library-init.o");
+    fs::write(&init_c, LIBRARY_INIT).map_err(|e| format!("write {}: {e}", init_c.display()))?;
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    run(&[clang.clone(), "-c".into(), "-fPIC".into(), "-O2".into(), s(&init_c), "-o".into(), s(&init_o)], "compile library-init.c")?;
+    objects.push(s(&init_o));
+    objects.push(base_object.to_owned());
+    let name = format!("lib{}", stem.replace('-', "_"));
+    let started = Instant::now();
+    // One relocatable object first, ld.lld -r running ThinLTO over bitcode inputs and
+    // taking the runtime archive's members as the objects need them; then every symbol
+    // but the exports made local. Stage 3's symbol names carry `@` (`data/list.map@RO`),
+    // which an ELF linker reads as a symbol version, so a global one cannot reach a
+    // shared library's link: localizing first is what lets it link at all.
+    let merged = lib_dir.join(format!("{name}.o"));
+    let mut argv = vec!["ld.lld".to_owned(), "-r".into()];
+    if let Some(level) = lto {
+        // Bitcode compiled from IR carries no PIC level, and lld -r otherwise takes the
+        // relocation model from it, so ThinLTO is told the model outright.
+        argv.extend(["-mllvm".into(), "-import-instr-limit=2000".into(), "-mllvm".into(), "-inline-threshold=2000".into()]);
+        argv.extend(["-mllvm".into(), "-relocation-model=pic".into()]);
+        argv.push(format!("--lto-O{level}"));
+    }
+    argv.extend(objects);
+    argv.extend([s(runtime), "-o".into(), s(&merged)]);
+    run(&argv, "merge the library's objects")?;
+    let keep = lib_dir.join("exports.txt");
+    fs::write(&keep, exports.join("\n") + "\n").map_err(|e| format!("write {}: {e}", keep.display()))?;
+    run(&["llvm-objcopy".into(), format!("--keep-global-symbols={}", s(&keep)), s(&merged)], "localize the library's symbols")?;
+    let lib = match kind {
+        Lib::Shared => {
+            let lib = out.join(format!("{name}.so"));
+            // Stage 3 puts an absolute pointer in each closure entry's prefix data, inside
+            // .text (`prefix <{ i64, i64 }> <{ tag, ptrtoint @tapp }>`), which no PIC flag
+            // makes relative: the library is linked with text relocations (`-z notext`).
+            let mut argv = vec![clang, "-shared".into(), "-fuse-ld=lld".into(), "-Wl,--gc-sections".into(), "-Wl,-z,notext".into()];
+            argv.extend([s(&merged), "-o".into(), s(&lib)]);
+            argv.extend(["-ldl".into(), "-lpthread".into(), "-lm".into()]);
+            argv.extend(a.link.iter().cloned());
+            run(&argv, "link the shared library")?;
+            lib
+        }
+        Lib::Static => {
+            let lib = out.join(format!("{name}.a"));
+            let _ = fs::remove_file(&lib);
+            run(&["llvm-ar".into(), "rcs".into(), s(&lib), s(&merged)], "archive the static library")?;
+            lib
+        }
+    };
+    eprintln!("cinch-project: {name}: exports {} ({:.1} s to link)", exports.join(", "), started.elapsed().as_secs_f64());
+    Ok(lib)
 }
 
 fn main() {
