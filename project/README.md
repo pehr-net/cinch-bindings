@@ -48,7 +48,8 @@ What the build does:
   (`-O2`, a section per unit) but position-independent, and kept in `OUT/base` by the
   object's hash. The shared link never says `-z notext`, so a text relocation would fail it.
 - **A constructor tells the runtime the program counts references**
-  (`src/library-init.c`, calling `cinch_reclaim_enable`), the first thing a generated
+  (`src/library-init.ll`, an `llvm.global_ctors` entry calling `cinch_reclaim_enable`, made an
+  object by llc: no C), the first thing a generated
   `main` does.
 
 **The rule a caller keeps.** An export runs on the caller's thread and stack. Of what a

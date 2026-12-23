@@ -359,8 +359,17 @@ fn entry_stem(entry: &Path) -> &str {
     entry.file_stem().and_then(|s| s.to_str()).unwrap_or("main")
 }
 
-/// The constructor every library carries (`library-init.c`), compiled once per build.
-const LIBRARY_INIT: &str = include_str!("library-init.c");
+/// The constructor every library carries (`library-init.ll`), made an object once per build.
+const LIBRARY_INIT: &str = include_str!("library-init.ll");
+
+/// llc beside the clang a build uses, so the constructor and Cinch's own IR go through one
+/// LLVM; `llc` from PATH when clang is named without a directory.
+fn llc_beside(clang: &str) -> String {
+    match Path::new(clang).parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.join("llc").to_string_lossy().into_owned(),
+        _ => "llc".into(),
+    }
+}
 
 fn run(argv: &[String], what: &str) -> Result<(), String> {
     let out = Command::new(&argv[0]).args(&argv[1..]).output().map_err(|e| format!("{what}: {}: {e}", argv[0]))?;
@@ -459,11 +468,15 @@ fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, l
         .collect();
     let lib_dir = out.join("lib");
     fs::create_dir_all(&lib_dir).map_err(|e| format!("create {}: {e}", lib_dir.display()))?;
-    let init_c = lib_dir.join("library-init.c");
+    let init_ll = lib_dir.join("library-init.ll");
     let init_o = lib_dir.join("library-init.o");
-    fs::write(&init_c, LIBRARY_INIT).map_err(|e| format!("write {}: {e}", init_c.display()))?;
+    fs::write(&init_ll, LIBRARY_INIT).map_err(|e| format!("write {}: {e}", init_ll.display()))?;
     let s = |p: &Path| p.to_string_lossy().into_owned();
-    run(&[clang.clone(), "-c".into(), "-fPIC".into(), "-O2".into(), s(&init_c), "-o".into(), s(&init_o)], "compile library-init.c")?;
+    run(
+        &[llc_beside(&clang), format!("-mtriple={}", base.target), "-relocation-model=pic".into(), "-filetype=obj".into(),
+          s(&init_ll), "-o".into(), s(&init_o)],
+        "make the library constructor an object",
+    )?;
     objects.push(s(&init_o));
     objects.push(s(&pic_object(base, &out.join("base"), &clang)?));
     objects.extend(route.first().cloned());

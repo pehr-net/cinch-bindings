@@ -15,7 +15,7 @@ redistributed under the licence named, the one chosen where a component offers s
 | `miniz_oxide` | dependency of Rust's `std` | MIT OR Zlib OR Apache-2.0 | Apache-2.0 |
 | `adler2` | dependency of Rust's `std` | 0BSD OR MIT OR Apache-2.0 | Apache-2.0 |
 | `memchr` | dependency of Rust's `std` | Unlicense OR MIT | Unlicense |
-| `library-init.c` | the constructor that starts the runtime | Apache-2.0 (cinch-arrow) | Apache-2.0 |
+| `library-init.ll` | the constructor that starts the runtime | Apache-2.0 (cinch-arrow) | Apache-2.0 |
 
 The Rust components are those of Rust 1.100.1, the release that built the runtime. The whole,
 as an SPDX expression: `Apache-2.0 WITH LLVM-exception AND Apache-2.0 AND MIT AND Unlicense`,

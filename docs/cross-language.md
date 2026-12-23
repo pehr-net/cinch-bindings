@@ -61,7 +61,8 @@ the driver does all four today, so no Stage 3 patch exists for the routes yet:
 2. **Nothing starts the runtime without `main`.** The generated `main` calls
    `cinch_reclaim_enable` before any program code; an export-only program emits no `main`
    and nothing else calls it, though the runtime's own comment says "the code generator's
-   global constructor calls it". The driver links a constructor that does. Proposed: when a
+   global constructor calls it". The driver links a constructor that does (`library-init.ll`,
+   LLVM IR). Proposed: when a
    program has exports and no `main`, emit the call in `@llvm.global_ctors`.
 3. **Symbol names carry `@`** (`data/list.map@RO`), which an ELF linker reads as a symbol
    version, so no global Cinch symbol can be in a shared library's link. The driver merges
