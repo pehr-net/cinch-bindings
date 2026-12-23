@@ -6,7 +6,16 @@
 //! ```text
 //! foreign import ccall "memchr::memmem::find" find: Held -> Held -> [IO] I64
 //! foreign import ccall "py:pyarrow.compute.sum" pc-sum: Held -> [IO] Held
+//! foreign import ccall "py:pyarrow.compute.sum(min_count=)" pc-sum-min: Held -> I64 -> [IO] Held
+//! foreign import ccall "<sha2::Sha256 as sha2::Digest>::digest(&[u8])" sha256: Held -> [IO] Held
 //! ```
+//!
+//! A Python symbol may end in a parenthesised list binding the trailing parameters, in order,
+//! to keywords (`name=`), to a sequence spread as positional arguments (`*`) or to a mapping
+//! spread as keywords (`**`); the parameters before them are positional. A Rust symbol may
+//! end in a parenthesised list of one Rust type per parameter (`_` infers it), which pins a
+//! generic parameter (`impl AsRef<[u8]>`) inference cannot choose. Either kind may end in
+//! `~tag`, which tells two declarations of one function apart and is otherwise ignored.
 //!
 //! cinch-project reads those declarations from the program's sources and builds a bridge (a
 //! static library rooted at `bridge.rs`) in which each becomes one instantiation of [`rust_import!`]
@@ -174,7 +183,14 @@ impl<'a, T: Any> Lend<'a> for &'a mut T {
     }
 }
 
-/// The bytes of a view, a `Vec<u8>` or a `String`.
+/// An optional parameter: an empty `Held` (`held-none`) is `None`, any other is lent as `X`.
+impl<'a, X: Lend<'a>> Lend<'a> for Option<X> {
+    fn lend(h: Held) -> Self {
+        if is_held(h) == 0 { None } else { Some(X::lend(h)) }
+    }
+}
+
+/// The bytes of a view, a `Vec<u8>`, a `String` or a `PathBuf`.
 fn lent_bytes<'a>(h: Held, want: &str) -> &'a [u8] {
     note(h, false);
     let (value, kind) = held_value(h);
@@ -185,6 +201,9 @@ fn lent_bytes<'a>(h: Held, want: &str) -> &'a [u8] {
         b
     } else if let Some(s) = v.downcast_ref::<String>() {
         s.as_bytes()
+    } else if let Some(p) = v.downcast_ref::<PathBuf>() {
+        use std::os::unix::ffi::OsStrExt;
+        p.as_os_str().as_bytes()
     } else {
         mismatch(kind, want)
     }
@@ -318,6 +337,28 @@ bits!(isize: usize);
 checked!(usize: usize, u64, u32, u16, u8, i64, i32, i16, i8);
 bits!(usize: isize);
 boolean!(i64, u64, i32, u32, i16, u16, i8, u8, isize, usize);
+
+/// A `char` is its Unicode scalar value; one that is not a scalar value stops the process.
+macro_rules! character {
+    ($($c:ty),*) => {$(
+        impl FromC<$c> for char {
+            fn from_c(c: $c) -> Self {
+                u32::try_from(c).ok().and_then(char::from_u32).unwrap_or_else(|| fatal(format!("argument {c} is not a Unicode scalar value")))
+            }
+        }
+        impl IntoC<$c> for char {
+            fn into_c(self) -> $c { u32::from(self).into() }
+        }
+    )*};
+}
+character!(i64, u32, u64);
+
+/// A result borrowed from an argument (`HashMap::get`'s `Option<&i64>`) converts as its value.
+impl<C, S: IntoC<C> + Copy> IntoC<C> for &S {
+    fn into_c(self) -> C {
+        (*self).into_c()
+    }
+}
 
 impl FromC<f64> for f64 {
     fn from_c(c: f64) -> Self { c }
@@ -478,15 +519,16 @@ macro_rules! rust_ret {
 }
 
 /// One Rust function, callable from Cinch under `symbol`: the function `f` (a path) with
-/// one argument per declared parameter, converted by its declared Cinch type.
+/// one argument per declared parameter, converted by its declared Cinch type `t` to the Rust
+/// type `ty` (`_` when the function's own parameter type decides it).
 #[macro_export]
 macro_rules! rust_import {
-    ($symbol:literal, $f:expr, ($($a:ident : $t:ident),*) -> $r:ident) => {
+    ($symbol:literal, $f:expr, ($($a:ident : $t:ident as $ty:ty),*) -> $r:ident) => {
         const _: () = {
             #[unsafe(export_name = $symbol)]
             pub extern "C" fn import($($a: $crate::c_type!($t)),*) -> $crate::c_type!($r) {
                 $crate::enter($symbol);
-                let r = ($f)($($crate::rust_arg!($t, $a)),*);
+                let r = ($f)($({ let v: $ty = $crate::rust_arg!($t, $a); v }),*);
                 let out = $crate::rust_ret!($r, r);
                 $crate::leave();
                 out
@@ -495,13 +537,14 @@ macro_rules! rust_import {
     };
 }
 
-/// One Python callable, callable from Cinch under `symbol`: `name` is its dotted name.
+/// One Python callable, callable from Cinch under `symbol`: `name` is its dotted name, and
+/// `roles` says how each parameter is passed (see [`py::Target`]).
 #[cfg(feature = "python")]
 #[macro_export]
 macro_rules! python_import {
-    ($symbol:literal, $name:literal, ($($a:ident : $t:ident),*) -> $r:ident) => {
+    ($symbol:literal, $name:literal, [$($role:literal),*], ($($a:ident : $t:ident),*) -> $r:ident) => {
         const _: () = {
-            static TARGET: $crate::py::Target = $crate::py::Target::new($name);
+            static TARGET: $crate::py::Target = $crate::py::Target::new($name, &[$($role),*]);
             #[unsafe(export_name = $symbol)]
             pub extern "C" fn import($($a: $crate::c_type!($t)),*) -> $crate::c_type!($r) {
                 $crate::enter($symbol);
@@ -527,19 +570,25 @@ pub mod py {
     use super::{Failed, Held, View, hold, held_value, set_error};
     use pyo3::exceptions::{PyModuleNotFoundError, PyTypeError};
     use pyo3::prelude::*;
-    use pyo3::types::{PyBytes, PyFloat, PyString, PyTuple};
+    use pyo3::types::{PyByteArray, PyBytes, PyDict, PyFloat, PyString, PyTuple};
     use std::sync::OnceLock;
 
     /// A Python callable named by its dotted name, resolved at its first call; or, for a name
     /// starting `.`, a method or attribute of the first argument, looked up at each call.
+    ///
+    /// `roles` has one entry per declared parameter: `""` passes it positionally, `"name"` as
+    /// the keyword `name`, `"*"` spreads a sequence as positional arguments and `"**"` a
+    /// mapping as keywords. A keyword given [`omit`](omit_marker) is left out, so Python's own
+    /// default applies; a sequence or mapping given it adds nothing.
     pub struct Target {
         name: &'static str,
+        roles: &'static [&'static str],
         object: OnceLock<Py<PyAny>>,
     }
 
     impl Target {
-        pub const fn new(name: &'static str) -> Self {
-            Target { name, object: OnceLock::new() }
+        pub const fn new(name: &'static str, roles: &'static [&'static str]) -> Self {
+            Target { name, roles, object: OnceLock::new() }
         }
 
         /// Call it with the arguments `args` builds, and convert the result; an exception
@@ -548,7 +597,8 @@ pub mod py {
             Python::attach(|py| {
                 let result = (|| {
                     if let Some(method) = self.name.strip_prefix('.') {
-                        return method_call(method, args(py)?);
+                        let (args, kwargs) = assemble(py, self.roles, args(py)?)?;
+                        return method_call(method, args, kwargs);
                     }
                     let target = match self.object.get() {
                         Some(t) => t.bind(py).clone(),
@@ -558,8 +608,8 @@ pub mod py {
                             t
                         }
                     };
-                    let args = args(py)?;
-                    apply(&target, args)
+                    let (args, kwargs) = assemble(py, self.roles, args(py)?)?;
+                    apply(&target, args, kwargs)
                 })();
                 match result.and_then(R::from_py) {
                     Ok(r) => r,
@@ -572,54 +622,114 @@ pub mod py {
         }
     }
 
+    static OMIT: OnceLock<Py<PyAny>> = OnceLock::new();
+
+    /// The one object `omit` holds: a keyword argument given it is left out of the call.
+    pub(crate) fn omit_marker(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+        if let Some(o) = OMIT.get() {
+            return Ok(o.bind(py).clone());
+        }
+        let o = py.import("builtins")?.getattr("object")?.call0()?;
+        let _ = OMIT.set(o.clone().unbind());
+        Ok(OMIT.get().map_or(o, |o| o.bind(py).clone()))
+    }
+
+    /// The positional arguments and keywords of a call, from the values of its parameters and
+    /// their roles. A keyword named twice (by the declaration and by a `**` mapping) is
+    /// Python's own TypeError, raised here because a dictionary cannot hold it twice.
+    fn assemble<'py>(py: Python<'py>, roles: &[&str], values: Vec<Bound<'py, PyAny>>) -> PyResult<(Vec<Bound<'py, PyAny>>, Option<Bound<'py, PyDict>>)> {
+        let omit_given = |values: &[Bound<'py, PyAny>]| OMIT.get().is_some_and(|o| values.iter().any(|v| v.as_ptr() == o.as_ptr()));
+        if roles.iter().all(|r| r.is_empty()) && !omit_given(&values) {
+            return Ok((values, None));
+        }
+        let omit = omit_marker(py)?;
+        let (mut args, mut kwargs) = (vec![], None::<Bound<'py, PyDict>>);
+        let mut put = |kwargs: &mut Option<Bound<'py, PyDict>>, key: Bound<'py, PyAny>, value: Bound<'py, PyAny>| -> PyResult<()> {
+            let d = kwargs.get_or_insert_with(|| PyDict::new(py));
+            if d.contains(&key)? {
+                return Err(PyTypeError::new_err(format!("got multiple values for keyword argument {}", key.repr()?)));
+            }
+            d.set_item(key, value)
+        };
+        for (role, value) in roles.iter().zip(values) {
+            let omitted = value.as_ptr() == omit.as_ptr();
+            match *role {
+                "" if omitted => return Err(PyTypeError::new_err("omit was passed as a positional argument; it leaves out a keyword argument")),
+                "" => args.push(value),
+                _ if omitted => {}
+                "*" => {
+                    for item in value.try_iter()? {
+                        args.push(item?);
+                    }
+                }
+                "**" => {
+                    for item in value.call_method0("items")?.try_iter()? {
+                        let (key, v) = item?.extract::<(Bound<'py, PyAny>, Bound<'py, PyAny>)>()?;
+                        put(&mut kwargs, key, v)?;
+                    }
+                }
+                name => put(&mut kwargs, PyString::new(py, name).into_any(), value)?,
+            }
+        }
+        Ok((args, kwargs))
+    }
+
     /// The object a dotted name names: the longest prefix that imports as a module, then
-    /// attributes. A module that exists and fails to import reports its own error.
+    /// attributes; when no prefix is a module, a builtin and its attributes (`int`,
+    /// `str.upper`), as Python reads a bare name. A module that exists and fails to import
+    /// reports its own error.
     fn resolve<'py>(py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyAny>> {
         let parts: Vec<&str> = name.split('.').collect();
+        let attrs = |mut object: Bound<'py, PyAny>, rest: &[&str]| -> PyResult<Bound<'py, PyAny>> {
+            for attr in rest {
+                object = object.getattr(*attr)?;
+            }
+            Ok(object)
+        };
         for n in (1..=parts.len()).rev() {
             let module = parts[..n].join(".");
             match py.import(module.as_str()) {
-                Ok(m) => {
-                    let mut object = m.into_any();
-                    for attr in &parts[n..] {
-                        object = object.getattr(*attr)?;
-                    }
-                    return Ok(object);
-                }
+                Ok(m) => return attrs(m.into_any(), &parts[n..]),
                 Err(e) if e.is_instance_of::<PyModuleNotFoundError>(py) && n > 1 => continue,
+                Err(e) if e.is_instance_of::<PyModuleNotFoundError>(py) => {
+                    return match py.import("builtins")?.getattr(parts[0]) {
+                        Ok(builtin) => attrs(builtin, &parts[1..]),
+                        Err(_) => Err(e),
+                    };
+                }
                 Err(e) => return Err(e),
             }
         }
         unreachable!("a name has at least one part")
     }
 
-    /// A call of `target` with `args`. With one argument, a data descriptor (a property, a
-    /// field of an extension type) is read from it; with none, a value that cannot be called
-    /// is the result itself.
-    fn apply<'py>(target: &Bound<'py, PyAny>, args: Vec<Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
+    /// A call of `target` with `args` and `kwargs`. With one argument and no keywords, a data
+    /// descriptor (a property, a field of an extension type) is read from it; with none, a
+    /// value that cannot be called is the result itself.
+    fn apply<'py>(target: &Bound<'py, PyAny>, args: Vec<Bound<'py, PyAny>>, kwargs: Option<Bound<'py, PyDict>>) -> PyResult<Bound<'py, PyAny>> {
         let py = target.py();
         let kind = target.get_type();
-        if args.len() == 1 && (kind.hasattr("__set__")? || kind.hasattr("__delete__")?) && kind.hasattr("__get__")? {
+        if kwargs.is_none() && args.len() == 1 && (kind.hasattr("__set__")? || kind.hasattr("__delete__")?) && kind.hasattr("__get__")? {
             return target.call_method1("__get__", (args[0].clone(),));
         }
-        if args.is_empty() && !target.is_callable() {
+        if kwargs.is_none() && args.is_empty() && !target.is_callable() {
             return Ok(target.clone());
         }
-        target.call1(PyTuple::new(py, args)?)
+        target.call(PyTuple::new(py, args)?, kwargs.as_ref())
     }
 
-    /// `args[0].method(*args[1:])`; an attribute that cannot be called, with no further
-    /// arguments, is the result itself.
-    fn method_call<'py>(method: &str, mut args: Vec<Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
+    /// `args[0].method(*args[1:], **kwargs)`; an attribute that cannot be called, with no
+    /// further arguments, is the result itself.
+    fn method_call<'py>(method: &str, mut args: Vec<Bound<'py, PyAny>>, kwargs: Option<Bound<'py, PyDict>>) -> PyResult<Bound<'py, PyAny>> {
         if args.is_empty() {
             return Err(PyTypeError::new_err(format!("the method import .{method} needs its object as the first argument")));
         }
         let object = args.remove(0);
         let attr = object.getattr(method)?;
-        if args.is_empty() && !attr.is_callable() {
+        if kwargs.is_none() && args.is_empty() && !attr.is_callable() {
             return Ok(attr);
         }
-        attr.call1(PyTuple::new(object.py(), args)?)
+        attr.call(PyTuple::new(object.py(), args)?, kwargs.as_ref())
     }
 
     /// A Cinch argument as a Python object.
@@ -741,6 +851,25 @@ pub mod py {
         })
     }
 
+    /// The bytes of a held Python object: `bytes` and `bytearray` as they are, a `str` as
+    /// UTF-8, an object with `tobytes()` (a `memoryview`, a numpy array) as what that gives;
+    /// any other is refused.
+    pub(crate) fn bytes(o: &Py<PyAny>) -> Result<Vec<u8>, String> {
+        Python::attach(|py| {
+            let o = o.bind(py);
+            let r = if o.is_instance_of::<PyBytes>() || o.is_instance_of::<PyByteArray>() {
+                o.extract::<Vec<u8>>()
+            } else if o.is_instance_of::<PyString>() {
+                o.extract::<String>().map(String::into_bytes)
+            } else if o.hasattr("tobytes").unwrap_or(false) {
+                o.call_method0("tobytes").and_then(|b| b.extract::<Vec<u8>>())
+            } else {
+                Err(PyTypeError::new_err(format!("a held {} has no bytes", o.get_type().name().map_or_else(|_| "object".into(), |n| n.to_string()))))
+            };
+            r.map_err(|e| e.to_string())
+        })
+    }
+
     pub(crate) fn release(value: Box<dyn std::any::Any>) {
         Python::attach(|_| drop(value));
     }
@@ -810,31 +939,59 @@ pub extern "C" fn error_len() -> i64 {
     }
 }
 
-/// The length of the text a `Held` holds (a string, bytes, a view, a Python object's
-/// `str()`), put in the outbox for `out_copy`; -1 when it holds none.
-#[unsafe(export_name = "cinch_route::text_len")]
-pub extern "C" fn text_len(h: Held) -> i64 {
+/// The bytes of a held Rust string, byte vector, path or view; None for any other value.
+fn rust_bytes(v: &dyn Any) -> Option<Vec<u8>> {
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(view) = v.downcast_ref::<View>() {
+        Some(view.bytes().to_vec())
+    } else if let Some(s) = v.downcast_ref::<String>() {
+        Some(s.clone().into_bytes())
+    } else if let Some(b) = v.downcast_ref::<Vec<u8>>() {
+        Some(b.clone())
+    } else {
+        v.downcast_ref::<PathBuf>().map(|p| p.as_os_str().as_bytes().to_vec())
+    }
+}
+
+/// Put the bytes `h` holds in the outbox, read by `python` when it holds a Python object;
+/// -1 when it holds none, the reason kept for `route-error` when there is one.
+fn out_of(h: Held, python: fn(&dyn Any) -> Option<Result<Vec<u8>, String>>) -> i64 {
     if h.is_null() {
         return -1;
     }
-    let (value, _) = held_value(h);
+    let (value, kind) = held_value(h);
     let Some(v) = value.as_deref() else { return -1 };
-    let bytes = if let Some(view) = v.downcast_ref::<View>() {
-        view.bytes().to_vec()
-    } else if let Some(s) = v.downcast_ref::<String>() {
-        s.clone().into_bytes()
-    } else if let Some(b) = v.downcast_ref::<Vec<u8>>() {
-        b.clone()
-    } else {
-        return python_text(v).map_or(-1, |t| match t {
-            Ok(t) => put_out(t),
-            Err(e) => {
-                set_error(e);
-                -1
-            }
-        });
-    };
-    put_out(bytes)
+    match rust_bytes(v).map(Ok).or_else(|| python(v)) {
+        Some(Ok(bytes)) => put_out(bytes),
+        Some(Err(e)) => {
+            set_error(e);
+            -1
+        }
+        None => {
+            set_error(format!("a held {kind} has no text or bytes"));
+            -1
+        }
+    }
+}
+
+/// The length of the text a `Held` holds (a string, bytes, a path, a view, a Python
+/// object's `str()`), put in the outbox for `out_copy`; -1 when it holds none.
+#[unsafe(export_name = "cinch_route::text_len")]
+pub extern "C" fn text_len(h: Held) -> i64 {
+    out_of(h, python_text)
+}
+
+/// The length of the bytes a `Held` holds (as `text_len`, but a Python object as its bytes:
+/// `bytes`, `bytearray`, a `str`'s UTF-8, `tobytes()`), put in the outbox; -1 when none.
+#[unsafe(export_name = "cinch_route::bytes_len")]
+pub extern "C" fn bytes_len(h: Held) -> i64 {
+    out_of(h, python_bytes)
+}
+
+/// An empty `Held`: `None` to Python and to a Rust `Option` parameter.
+#[unsafe(export_name = "cinch_route::none")]
+pub extern "C" fn none() -> Held {
+    empty()
 }
 
 /// The text of a held Python object, or None for any other value.
@@ -843,9 +1000,33 @@ fn python_text(v: &dyn Any) -> Option<Result<Vec<u8>, String>> {
     v.downcast_ref::<pyo3::Py<pyo3::PyAny>>().map(py::text)
 }
 
+/// The bytes of a held Python object, or None for any other value.
+#[cfg(feature = "python")]
+fn python_bytes(v: &dyn Any) -> Option<Result<Vec<u8>, String>> {
+    v.downcast_ref::<pyo3::Py<pyo3::PyAny>>().map(py::bytes)
+}
+
 #[cfg(not(feature = "python"))]
 fn python_text(_: &dyn Any) -> Option<Result<Vec<u8>, String>> {
     None
+}
+
+#[cfg(not(feature = "python"))]
+fn python_bytes(_: &dyn Any) -> Option<Result<Vec<u8>, String>> {
+    None
+}
+
+/// `omit` (route/py): a keyword argument given it is left out of the call.
+#[cfg(feature = "python")]
+#[unsafe(export_name = "cinch_route::py_omit")]
+pub extern "C" fn py_omit() -> Held {
+    pyo3::Python::attach(|py| match py::omit_marker(py) {
+        Ok(o) => hold(o.unbind()),
+        Err(e) => {
+            set_error(e);
+            empty()
+        }
+    })
 }
 
 fn put_out(bytes: Vec<u8>) -> i64 {
