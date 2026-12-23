@@ -14,7 +14,8 @@
 //!
 //!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
 //!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports]
-//!                   [--lib shared|static]... [--route rust|python|all]... [--package-version V]
+//!                   [--lib shared|static]... [--route ROUTE]... [--package-version V]
+//!                   [--crates DIR]
 //!                   ENTRY [--run [-- ARGS...]]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
@@ -39,8 +40,13 @@
 //! `--route` builds for a language: `rust` the static library and manifest a crate's build
 //! script links (project/rust/), `python` the shared library packed as a wheel,
 //! `OUT/wheels/<stem>-<V>-py3-none-<platform>.whl` (`--package-version`, 0.0.0 unless
-//! given), whose `__init__.py` is project/python/cinch_library.py; `all` both.
+//! given), whose `__init__.py` is project/python/cinch_library.py; `exports` both.
 //! project/README.md, "Routes", says what each gives a caller.
+//!
+//! `--route crates`, `pypi` or `imports` (both) makes the program's foreign imports of Rust
+//! and Python functions callable, through a bridge built from the crates manifest
+//! `--crates DIR` names (`route.rs`; project/README.md, "Calling Rust and Python"), linked
+//! into the program or library. `all` is every route. Without a route the build is unchanged.
 //!
 //! Built with the `scalar-imports` feature, a build at `--opt` 1 or more gives LLVM the
 //! standard library's scalar implementations (a primitive such as `wrapping-add-i64`, a
@@ -54,6 +60,7 @@
 //! inside one module. Stage 3 compiles a module at a time and otherwise leaves every call
 //! between a program's modules out of line. `--no-lto` links plain objects, to measure.
 mod exports;
+mod route;
 
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
@@ -88,6 +95,8 @@ struct Args {
     libs: Vec<Lib>,
     wheel: bool,
     package_version: String,
+    routes: route::Routes,
+    crates: Option<PathBuf>,
     program_args: Vec<String>,
 }
 
@@ -98,7 +107,7 @@ enum Lib {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static]... [--route rust|python|all]... [--package-version V] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static]... [--route rust|python|crates|pypi|exports|imports|all]... [--package-version V] [--crates DIR] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -111,6 +120,7 @@ fn parse_args() -> Args {
     let mut lto = true;
     let mut scalar_imports = true;
     let (mut libs, mut wheel, mut package_version) = (vec![], false, "0.0.0".to_owned());
+    let (mut routes, mut crates) = (route::Routes::default(), None);
     while let Some(w) = words.next() {
         let mut value = || words.next().unwrap_or_else(|| usage());
         match w.as_str() {
@@ -130,18 +140,27 @@ fn parse_args() -> Args {
                 "static" => Lib::Static,
                 _ => usage(),
             }),
+            // The export routes make a library; the import routes a bridge (route.rs).
             "--route" => match value().as_str() {
                 "rust" => libs.push(Lib::Static),
                 "python" => {
                     libs.push(Lib::Shared);
                     wheel = true
                 }
-                "all" => {
+                w @ ("exports" | "all") => {
                     libs.extend([Lib::Static, Lib::Shared]);
-                    wheel = true
+                    wheel = true;
+                    if w == "all" {
+                        routes.add("crates,pypi").unwrap_or_else(|_| usage())
+                    }
                 }
-                _ => usage(),
+                "imports" => routes.add("crates,pypi").unwrap_or_else(|_| usage()),
+                w => routes.add(w).unwrap_or_else(|e| {
+                    eprintln!("cinch-project: {e}");
+                    usage()
+                }),
             },
+            "--crates" => crates = Some(PathBuf::from(value())),
             "--package-version" => package_version = value(),
             "--" => program_args = words.by_ref().collect(),
             _ if w.starts_with('-') || entry.is_some() => usage(),
@@ -152,7 +171,8 @@ fn parse_args() -> Args {
     libs.dedup();
     match (stage, root, out, entry) {
         (Some(stage), Some(root), Some(out), Some(entry)) if !(run && !libs.is_empty()) => Args {
-            stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, libs, wheel, package_version, program_args,
+            stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, libs, wheel, package_version, routes,
+            crates, program_args,
         },
         _ => usage(),
     }
@@ -177,10 +197,12 @@ fn base_modules(cpk: &Path) -> Result<BTreeSet<String>, String> {
 }
 
 /// The entry and every module it reaches, keyed `<module>.cinch`, the entry as `Main.cinch`:
-/// a file under `root` first, else, when `base` lacks the module, its source under `stdlib`.
+/// a file under `root` first, then under `extra` (the routes' module), else, when `base`
+/// lacks the module, its source under `stdlib`.
 /// An import found in neither is left to the base package, which reports it if missing.
 fn project_files(
     root: &Path,
+    extra: Option<&Path>,
     stdlib: &Path,
     base: &BTreeSet<String>,
     entry: &Path,
@@ -194,6 +216,7 @@ fn project_files(
         let path = match (root.join(&key), stdlib.join(&key)) {
             _ if files.contains_key(&key) => continue,
             (own, _) if own.is_file() => own,
+            _ if extra.is_some_and(|e| e.join(&key).is_file()) => extra.unwrap_or(root).join(&key),
             (_, library) if !base.contains(&name) && library.is_file() => library,
             _ => continue,
         };
@@ -242,8 +265,13 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     let base = if a.opt > 0 && a.scalar_imports { base.import_scalars(&clang)? } else { base };
     let base_names = base_modules(&stage.join("base.cpk"))?;
     let stdlib = stage.join("../../../packages/stdlib");
-    let files = project_files(&root, &stdlib, &base_names, &entry)?;
+    let route_root = a.routes.any().then(route::cinch_root);
+    let files = project_files(&root, route_root.as_deref(), &stdlib, &base_names, &entry)?;
     let files_sources: Vec<String> = files.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
+    let route_links = match a.routes.any() && route::declared(a.routes, &files_sources) {
+        true => route::bridge(a.routes, a.crates.as_deref(), &files_sources, &out, entry_stem(&entry))?,
+        false => vec![],
+    };
     let modules = files.len();
     let graph = module_build::module_graph(files)?;
     let shared = bootstrap::resolve_shared_cache();
@@ -284,6 +312,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
                 .flat_map(|level| LTO_LINK.iter().map(|f| f.to_string()).chain([format!("-O{level}")]))
                 .chain(a.libs.is_empty().then(|| "-no-pie".to_owned()))
                 .chain(a.link.iter().cloned())
+                .chain(a.libs.is_empty().then(|| route_links.clone()).into_iter().flatten())
                 .collect(),
         },
     )?;
@@ -293,7 +322,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe
     } else {
         let base = Pic { object: &object, sha: &object_sha, target: &target };
-        link_library(a, &out, &runtime, &base, lto, stem, &exports::exports(&files_sources))?
+        link_library(a, &out, &runtime, &base, lto, stem, &exports::exports(&files_sources), &route_links)?
     };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",
@@ -304,6 +333,10 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe.display()
     );
     Ok(exe)
+}
+
+fn entry_stem(entry: &Path) -> &str {
+    entry.file_stem().and_then(|s| s.to_str()).unwrap_or("main")
 }
 
 /// The constructor every library carries (`library-init.c`), compiled once per build.
@@ -381,8 +414,12 @@ fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
 /// exports their only global symbols: both come from one relocatable object with every other
 /// symbol made local, so a Rust caller's own allocator and std never meet the runtime's.
 /// `--link` arguments go to a shared library's link; a static library's caller links what it
-/// needs. Beside them goes the exports manifest, and with `--route python` the wheel.
-fn link_library(a: &Args, out: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export]) -> Result<PathBuf, String> {
+/// needs. Beside them goes the exports manifest, and with `--route python` the wheel. A
+/// route bridge (`route`: its object, then the native libraries it needs) joins the merged
+/// object, its symbols made local with the rest; its native libraries go to a shared
+/// library's link, and a static library's caller links them.
+#[allow(clippy::too_many_arguments)]
+fn link_library(a: &Args, out: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
     if exports.is_empty() {
         return Err("--lib: the entry and its modules declare no `foreign export ccall`".into());
     }
@@ -409,6 +446,7 @@ fn link_library(a: &Args, out: &Path, runtime: &Path, base: &Pic, lto: Option<us
     run(&[clang.clone(), "-c".into(), "-fPIC".into(), "-O2".into(), s(&init_c), "-o".into(), s(&init_o)], "compile library-init.c")?;
     objects.push(s(&init_o));
     objects.push(s(&pic_object(base, &out.join("base"), &clang)?));
+    objects.extend(route.first().cloned());
     let name = format!("lib{}", stem.replace('-', "_"));
     let started = Instant::now();
     // One relocatable object first, ld.lld -r running ThinLTO over bitcode inputs and
@@ -443,6 +481,7 @@ fn link_library(a: &Args, out: &Path, runtime: &Path, base: &Pic, lto: Option<us
                 argv.extend([s(&merged), "-o".into(), s(&lib)]);
                 argv.extend(["-ldl".into(), "-lpthread".into(), "-lm".into()]);
                 argv.extend(a.link.iter().cloned());
+                argv.extend(route.iter().skip(1).cloned());
                 run(&argv, "link the shared library")?;
                 ("shared", lib)
             }

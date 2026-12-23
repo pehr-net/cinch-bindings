@@ -1,0 +1,13 @@
+# cinch-route-macros: turns the route imports cinch-project read from a program into one
+# instantiation each of cinch-route's fixed `rust_import!` and `python_import!`. No dependencies:
+# it builds its tokens with the compiler's own `proc_macro`.
+[package]
+name = "cinch-route-macros"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+proc-macro = true

@@ -1,0 +1,82 @@
+-- | What a Cinch program holds across the `crates` and `pypi` routes: values the route's
+-- bridge keeps for it (cinch-project's project/README.md, "Routes").
+--
+-- A `Held` is a Rust value a call returned, a Python object, or a view of Cinch bytes the
+-- program lent for one callback (`with-text`, `with-bytes`). A route import's parameter
+-- declared `Held` lends the value to the call; one declared `Given` gives it away (`give`).
+-- A call that fails returns a null `Held` (`held-ok` is False) or its scalar's failure value
+-- (`failed-i64` for `I64`), and keeps its error for `route-error`. The program releases each
+-- `Held` it gets (`release`); a view is released by the helper that made it.
+
+import data/bytes
+import data/core
+import data/machine
+import data/nat
+import data/option
+import data/string
+
+export Held, Given, held-ok, give, release, with-text, with-bytes, held-text, route-error, failed-i64
+
+opaque type Held: Type
+opaque type Given: Type
+
+foreign import ccall "cinch_route::view_text" view-text: I64 -> I64 -> [IO] Held
+foreign import ccall "cinch_route::view_bytes" view-bytes: I64 -> I64 -> [IO] Held
+foreign import ccall "cinch_route::release" release-alive: Held -> I64 -> [IO] Unit
+foreign import ccall "cinch_route::is_held" is-held: Held -> [IO] I64
+foreign import ccall "cinch_route::give" give: Held -> [IO] Given
+foreign import ccall "cinch_route::error_len" error-len: [IO] I64
+foreign import ccall "cinch_route::text_len" text-len: Held -> [IO] I64
+foreign import ccall "cinch_route::out_copy" out-copy: I64 -> I64 -> [IO] Unit
+
+-- | What an `I64` route import returns when its call failed or gave nothing.
+failed-i64: I64
+failed-i64 = wrapping-sub-i64 (wrapping-sub-i64 0 9223372036854775807) 1
+
+-- | True when `h` holds a value: the call that returned it did not fail.
+held-ok: Held -> [IO] Bool
+held-ok h = do
+  r <- is-held h
+  if eq-i64 r 0 then False else True
+
+-- | Drop what `h` holds. A null `Held` is ignored.
+release: Held -> [IO] Unit
+release h = release-alive h 0
+
+-- | Run `f` with a view of the text of `s`, released when `f` returns.
+with-text: forall a. String -> (Held -> [IO] a) -> [IO] a
+with-text s f = do
+  let b = string-to-bytes s
+  h <- view-text (bytes-data b) (bytes-len-i64 b)
+  r <- f h
+  _ <- release-alive h (bytes-len-i64 b)
+  r
+
+-- | Run `f` with a view of `b`, released when `f` returns.
+with-bytes: forall a. Bytes -> (Held -> [IO] a) -> [IO] a
+with-bytes b f = do
+  h <- view-bytes (bytes-data b) (bytes-len-i64 b)
+  r <- f h
+  _ <- release-alive h (bytes-len-i64 b)
+  r
+
+-- | The outbox the route last filled, `n` bytes, as text; invalid UTF-8 gives None.
+take-out: I64 -> [IO] Option String
+take-out n =
+  if n < 0 then None
+    else do
+      let b = bytes-new (nat-from-i64 n)
+      _ <- out-copy (bytes-data b) (bytes-len-i64 b)
+      string-from-bytes b
+
+-- | The text `h` holds: a string, bytes, a view, or a Python object's `str()`.
+held-text: Held -> [IO] Option String
+held-text h = do
+  n <- text-len h
+  take-out n
+
+-- | The error the last failed call kept, once: the next call reports the next error.
+route-error: [IO] Option String
+route-error = do
+  n <- error-len
+  take-out n
