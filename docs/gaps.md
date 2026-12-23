@@ -9,7 +9,9 @@ here.
 
 The ids follow the routes-model review of cinch-protobuf and cinch-flatbuffers, 2026-12-23.
 g2 and g3 from that review are Stage 3 limits rather than the routes', and are in the Cinch
-Patch Series' friction log as 47 and 48.
+Patch Series' friction log as 47 and 48. cinch-ml-dsa met 48 too: a `Held` a function of
+another module returns cannot be bound in the entry, so its route declarations live in
+`compare.cinch` itself.
 
 ## g1. A port finds the route's sources only through a symlink
 
@@ -52,3 +54,28 @@ Patch Series' friction log as 47 and 48.
   no such function.
 - **Smallest change:** a borrowed result scoped to the `with-bytes` callback, released when
   the callback returns. Low priority: the workaround is ordinary Rust.
+
+## g6. The `crates` route cannot lend a mutable byte buffer
+
+- **Needed:** `<shake::Shake128 as ExtendableOutput>::digest_xof(&[u8], &mut [u8])`, the
+  one-call SHAKE of the `shake` crate (RustCrypto/XOFs, where `sha3` 0.12 moved SHAKE),
+  squeezing into a buffer the caller owns. Any Rust API that writes into `&mut [u8]` has the
+  same shape: `Read::read`, `XofReader::read`, `fill_bytes`.
+- **What happens:** `Lend` is implemented for `&[u8]` only, so the bridge does not compile
+  (`the trait bound &mut [u8]: Lend<'_> is not satisfied`).
+- **Workaround in use:** two lines in cinch-ml-dsa's `competitors/`, `shake128(&[u8], usize)
+  -> Vec<u8>`, which allocate the buffer and squeeze into it, as a Rust program would.
+- **Smallest change:** a `with-bytes-mut` lending a Cinch `Bytes` as `&mut [u8]` for the
+  callback, its writes visible to the caller afterwards.
+
+## g7. A typed array result cannot be read as bytes
+
+- **Needed:** `ml_dsa::VerifyingKey::<MlDsa44>::encode(&self) -> EncodedVerifyingKey<MlDsa44>`,
+  a `hybrid_array::Array<u8, N>`, read as the encoded public key.
+- **What happens:** the route holds the array, but `held-bytes` reads only `Vec<u8>`, `Box<[u8]>`
+  and the like, so the bytes cannot be had.
+- **Workaround in use:** `verifying_key_bytes_44` and its 65 and 87 twins in cinch-ml-dsa's
+  `competitors/`, `vk.encode().to_vec()`.
+- **Smallest change:** `held-bytes` accepting anything `AsRef<[u8]>`, which `Array<u8, N>` and
+  `[u8; N]` are.
+
