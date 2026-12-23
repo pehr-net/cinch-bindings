@@ -1,5 +1,7 @@
 # Cinch across languages: the routes
 
+The Cinch Bindings project, one of our three Cinch projects (README.md, "Three projects").
+
 Cinch advances as a language only if what it builds can be called conveniently from Python and
 from Rust, and if it can itself call libraries from PyPI and from crates.io (Pehr, 2026-12-22).
 Each of those is a **route**. Polishing them is real work, done as dedicated tasks.
