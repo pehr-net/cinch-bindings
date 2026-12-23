@@ -114,7 +114,7 @@ Rust has no keyword arguments, so the crates route has none; an optional Rust pa
 
 | Rust result | declared | Cinch receives | test |
 |---|---|---|---|
-| an integer | any integer type | checked: one that does not fit stops the process | types, every scalar row |
+| an integer | any integer type | checked: one that does not fit stops the process | types, every scalar row; the stop *untested* |
 | `u64` into `I64` | `I64` | the bits | *untested* as a result |
 | `f32`, `f64` | `F32`, `F64` | the value | types `f32::sqrt` |
 | `bool` | an integer | 1 or 0 | types `i64::is_positive` |
@@ -142,7 +142,8 @@ answer, so a program that must tell them apart reads `route-error` (it reports e
 | `Held`, lent text | `str` | types `str.upper` |
 | `Held`, lent bytes | `bytes` | types `bytes.hex` |
 | `Held`, a Python object | the object | types throughout |
-| `Held`, a Rust `String`, `Vec<u8>`, `i64`, `f64` | `str`, `bytes`, `int`, `float` | types sha2 into `bytes.hex` |
+| `Held`, a Rust `Vec<u8>` | `bytes` | types sha2 into `bytes.hex` |
+| `Held`, a Rust `String`, `i64`, `f64` | `str`, `int`, `float` | *untested* |
 | `Held`, empty (`held-none`, a failed call) | `None` | types `sorted(key=None)` |
 | `Held`, `omit` | the keyword left out | types `sorted(xs, reverse=True)` |
 | `Given` | as `Held` | *untested* for Python |
@@ -154,9 +155,9 @@ answer, so a program that must tell them apart reads `route-error` (it reports e
 | `True`, `False` | `py-bool True` | types `operator.not_` |
 | `int`, `float` as objects | `py-int 5`, `py-float 0.5` | *untested* (scalars pass directly) |
 | `str`, `bytes` (copies) | `py-str "x"`, `py-bytes b` | types `str.join`, `numpy.array(dtype=)` |
-| `list` | `py-list-i64 [1, 2]`, `py-list-f64`, `py-list-text`, `py-list-held` | types `sum`, `math.fsum`, `str.join` |
+| `list` | `py-list-i64 [1, 2]`, `py-list-f64`, `py-list-text`; `py-list-held` of objects | types `sum`, `math.fsum`, `str.join`; `py-list-held` *untested* |
 | `tuple` | `py-tuple list` | types `py-tuple` |
-| `dict` of `str` keys | `kwargs`, then `kw-i64 d "k" 1`, `kw-f64`, `kw-text`, `kw-bool`, `kw-held` | types `py-key`, `json.dumps(**)` |
+| `dict` of `str` keys | `kwargs`, then `kw-i64 d "k" 1`, `kw-text`, `kw-bool`; `kw-f64`, `kw-held` | types `py-key`, `json.dumps(**)`; `kw-f64`, `kw-held` *untested* |
 | numpy array | `"py:numpy.array(dtype=)"` over a list; `"py:numpy.frombuffer(dtype=)"` over `with-bytes` | types numpy rows |
 | pyarrow array | `"py:pyarrow.array(type=)"` over a list, the type from `"py:pyarrow.int16"` | types `pyarrow.array(type=)` |
 | `None` | `held-none` | types `sorted(key=None)` |
@@ -217,8 +218,8 @@ any truthy object. A keyword name is an ASCII identifier.
 | any object | `Held` | held | types throughout |
 | `str` | `Held` | `held-text` gives it; `held-bytes` its UTF-8 | types `str.upper` |
 | `bytes`, `bytearray`, `tobytes()` (numpy) | `Held` | `held-bytes` gives them; `held-text` only if UTF-8 | types `fromhex`, numpy |
-| other objects | `Held` | `held-text` gives `str()` | routes/default.cinch `json.dumps` |
-| a list or tuple | `Held` | `py-len`, `py-item-i64`, `py-item-f64`, `py-item` | types `py-item-i64` |
+| other objects | `Held` | `held-text` gives `str()` | *untested* |
+| a list or tuple | `Held` | `py-len`, `py-item-i64`; `py-item-f64`, `py-item` | types `py-item-i64`; the other two *untested* |
 | a dict | `Held` | `py-key d "k"` (KeyError: an empty `Held`, kept) | types `py-key` |
 | an exception | any | the failure value or an empty `Held`, the exception kept for `route-error` | types `truediv(1, 0)` |
 | `Unit` declared | | dropped | types via route/py's `kw-*` |
@@ -271,7 +272,10 @@ call lends are read during the call only.
 
 ## Untested rows
 
-Collected from above: `Given` to a Rust `PathBuf`; a `u64` Rust result into `I64`; `Given`
-to Python; `py-int` and `py-float`; an export with a bare `RawPtr`; exports called from
-several threads (the embed bench covers it for cinch-arrow); a `Held` used on another thread;
-an export declared with `Bool`, `String` or `Bytes`.
+Collected from above: `Given` to a Rust `PathBuf`; a `u64` Rust result into `I64`; a Rust
+integer result that does not fit its declared type (the process stops); a held Rust
+`String`, `i64` or `f64` passed to Python; `Given` to Python; `py-int`, `py-float`,
+`py-list-held`, `kw-f64`, `kw-held`, `py-item-f64`, `py-item`; `held-text` of a Python object
+that is not text; an export with a bare `RawPtr`; exports called from several threads (the
+embed bench covers it for cinch-arrow); a `Held` used on another thread; an export declared
+with `Bool`, `String` or `Bytes`.
