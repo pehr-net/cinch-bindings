@@ -1,0 +1,25 @@
+# The `rust` route's bench: cinch-arrow called as a crate (`cinch_arrow::sum`), timed against
+# arrow-rs (competitors/) in one process. bench/embed.py runs it; infra/stage3.py embed builds
+# it on the VM, with CINCH_PROJECT and CINCH_STAGE set for cinch-arrow's build script.
+[package]
+name = "cinch-arrow-embed"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: this crate is not part of any enclosing workspace.
+[workspace]
+
+[[bin]]
+name = "embed"
+path = "src/main.rs"
+
+[dependencies]
+# Apache-2.0, this repository's: the library under test, through the rust route.
+cinch-arrow = { path = "../.." }
+# Apache-2.0, this repository's: arrow-rs behind the competitors' contract, `cmp_arrow_rs_sum`.
+cinch-arrow-competitors = { path = "../../competitors" }
+
+# A panic must never unwind into Cinch, which cannot take one across the C ABI.
+[profile.release]
+panic = "abort"
