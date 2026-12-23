@@ -1,0 +1,24 @@
+# The bridge manifest cinch-project uses when `--route` is given without `--crates`: no crates,
+# only the route and CPython, so a program can call Python packages (the `pypi` route) and the
+# Rust standard library (`crates`). A program that calls crates names its own manifest of this
+# form, listing them (cinch-arrow's routes/crates/Cargo.toml is one).
+[package]
+name = "cinch-route-default"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+name = "cinch_route_bridge"
+path = "../bridge.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+cinch-route = { path = "..", features = ["python"] }
+cinch-route-macros = { path = "../macros" }
+
+# A panic must never unwind into Cinch.
+[profile.release]
+panic = "abort"

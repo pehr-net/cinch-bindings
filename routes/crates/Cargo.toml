@@ -1,0 +1,32 @@
+# The crates a Cinch program in this repository may call through cinch-project's `crates`
+# route, and the Python it may call through `pypi` (project/README.md, "Routes"). Configuration
+# only: the library is the route's fixed bridge, and cinch-project builds it with the
+# program's imports (`infra/stage3.py program --route all --crates routes/crates`).
+# Locked by `python3 infra/lock.py --crate routes/crates`.
+[package]
+name = "cinch-arrow-routes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: not part of any enclosing workspace.
+[workspace]
+
+[lib]
+name = "cinch_arrow_routes"
+path = "../../project/route/bridge.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+cinch-route = { path = "../../project/route", features = ["python"] }
+cinch-route-macros = { path = "../../project/route/macros" }
+# Ours. arrow-rs's side of compare.cinch, as plain Rust functions (`arrow_rs_sum`).
+cinch-arrow-competitors = { path = "../../competitors" }
+# MIT OR Unlicense. Byte and substring search, the crate most Rust programs already link.
+memchr = "2.8.3"
+# MIT OR Apache-2.0. Regular expressions; its own engines, no C.
+regex = "1.13.1"
+
+# A panic must never unwind into Cinch.
+[profile.release]
+panic = "abort"

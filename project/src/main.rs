@@ -14,7 +14,8 @@
 //!
 //!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
 //!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports]
-//!                   [--lib shared|static] ENTRY [--run [-- ARGS...]]
+//!                   [--lib shared|static] [--route crates|pypi|all [--crates DIR]]
+//!                   ENTRY [--run [-- ARGS...]]
 //!
 //! `--stage` is a bootstrap stage directory (`build/bootstrap/stage3`): its `cinch`, its
 //! `base.cpk`, and the library object and runtime archive its `base-objects.json` names.
@@ -24,6 +25,10 @@
 //! seed's `--native-object` takes one. Each `--clang-flag` is handed to clang when it
 //! compiles a module's IR to an object (`-flto=thin`, say, with the link flags ThinLTO needs).
 //! `--keep` leaves each module's work, its LLVM IR (`unit.ll`) among it, under `OUT/pass`.
+//!
+//! `--route crates|pypi|all` makes the program's foreign imports of Rust functions and Python
+//! functions callable, through a bridge built from the crates manifest `--crates DIR` names
+//! (`route.rs`; project/README.md, "Routes"). Without it the build is unchanged.
 //!
 //! `--lib shared` builds `OUT/lib<stem>.so` instead of an executable, `--lib static`
 //! `OUT/lib<stem>.a` (the stem's hyphens become underscores), from an entry with
@@ -44,6 +49,8 @@
 //! `LTO_LINK`), so a small function one module exports inlines into its callers as it would
 //! inside one module. Stage 3 compiles a module at a time and otherwise leaves every call
 //! between a program's modules out of line. `--no-lto` links plain objects, to measure.
+mod route;
+
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
     json,
@@ -75,6 +82,8 @@ struct Args {
     #[cfg_attr(not(feature = "scalar-imports"), allow(dead_code))]
     scalar_imports: bool,
     lib: Option<Lib>,
+    routes: route::Routes,
+    crates: Option<PathBuf>,
     program_args: Vec<String>,
 }
 
@@ -85,7 +94,7 @@ enum Lib {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static] [--route crates|pypi|all [--crates DIR]] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -98,6 +107,7 @@ fn parse_args() -> Args {
     let mut lto = true;
     let mut scalar_imports = true;
     let mut lib = None;
+    let (mut routes, mut crates) = (route::Routes::default(), None);
     while let Some(w) = words.next() {
         let mut value = || words.next().unwrap_or_else(|| usage());
         match w.as_str() {
@@ -119,6 +129,11 @@ fn parse_args() -> Args {
                     _ => usage(),
                 })
             }
+            "--route" => routes.add(&value()).unwrap_or_else(|e| {
+                eprintln!("cinch-project: {e}");
+                usage()
+            }),
+            "--crates" => crates = Some(PathBuf::from(value())),
             "--" => program_args = words.by_ref().collect(),
             _ if w.starts_with('-') || entry.is_some() => usage(),
             _ => entry = Some(PathBuf::from(w)),
@@ -126,7 +141,7 @@ fn parse_args() -> Args {
     }
     match (stage, root, out, entry) {
         (Some(stage), Some(root), Some(out), Some(entry)) if !(run && lib.is_some()) => {
-            Args { stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, lib, program_args }
+            Args { stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, lib, routes, crates, program_args }
         }
         _ => usage(),
     }
@@ -151,10 +166,12 @@ fn base_modules(cpk: &Path) -> Result<BTreeSet<String>, String> {
 }
 
 /// The entry and every module it reaches, keyed `<module>.cinch`, the entry as `Main.cinch`:
-/// a file under `root` first, else, when `base` lacks the module, its source under `stdlib`.
+/// a file under `root` first, then under `extra` (the routes' module), else, when `base`
+/// lacks the module, its source under `stdlib`.
 /// An import found in neither is left to the base package, which reports it if missing.
 fn project_files(
     root: &Path,
+    extra: Option<&Path>,
     stdlib: &Path,
     base: &BTreeSet<String>,
     entry: &Path,
@@ -168,6 +185,7 @@ fn project_files(
         let path = match (root.join(&key), stdlib.join(&key)) {
             _ if files.contains_key(&key) => continue,
             (own, _) if own.is_file() => own,
+            _ if extra.is_some_and(|e| e.join(&key).is_file()) => extra.unwrap_or(root).join(&key),
             (_, library) if !base.contains(&name) && library.is_file() => library,
             _ => continue,
         };
@@ -216,8 +234,14 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     let base = if a.opt > 0 && a.scalar_imports { base.import_scalars(&clang)? } else { base };
     let base_names = base_modules(&stage.join("base.cpk"))?;
     let stdlib = stage.join("../../../packages/stdlib");
-    let files = project_files(&root, &stdlib, &base_names, &entry)?;
+    let route_root = a.routes.any().then(route::cinch_root);
+    let files = project_files(&root, route_root.as_deref(), &stdlib, &base_names, &entry)?;
     let files_sources: Vec<String> = files.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
+    let route_links = match a.routes.any() {
+        true if a.lib.is_some() => return Err("--route builds a program, not a library (--lib)".into()),
+        true => route::bridge(a.routes, a.crates.as_deref(), &files_sources, &out)?,
+        false => vec![],
+    };
     let modules = files.len();
     let graph = module_build::module_graph(files)?;
     let shared = bootstrap::resolve_shared_cache();
@@ -258,6 +282,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
                 .flat_map(|level| LTO_LINK.iter().map(|f| f.to_string()).chain([format!("-O{level}")]))
                 .chain(a.lib.is_none().then(|| "-no-pie".to_owned()))
                 .chain(a.link.iter().cloned())
+                .chain(route_links)
                 .collect(),
         },
     )?;
