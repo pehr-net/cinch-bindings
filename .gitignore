@@ -11,9 +11,10 @@ build/
 .*.sw?
 *~
 
-# A run's leavings: describe's pages, check logs (scratch/README.md says what goes here).
-/scratch/*
-!/scratch/README.md
+# This checkout's run leavings; only the README and the cache tag are tracked (pul scratch).
+scratch/*
+!scratch/README.md
+!scratch/CACHEDIR.TAG
 
 # Python caches of project/'s and bench/'s scripts.
 __pycache__/
