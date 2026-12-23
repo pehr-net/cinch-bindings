@@ -1,0 +1,19 @@
+# A crates.io user of cinch-arrow, as such a user writes it: a dependency by version, nothing
+# else. infra/stage3.py package builds it offline against the .crate files
+# `cinch-project --make-cargo` packed, each unpacked and named by `[patch.crates-io]` on cargo's
+# command line, with no Cinch compiler in reach, and runs it on a file whose sum is known.
+[package]
+name = "cinch-publish-consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Standalone: this crate is not part of any enclosing workspace.
+[workspace]
+
+[dependencies]
+cinch-arrow = "0.1.0"
+
+# A panic must never unwind into Cinch, which cannot take one across the C ABI.
+[profile.release]
+panic = "abort"
