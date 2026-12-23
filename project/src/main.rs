@@ -362,6 +362,17 @@ fn entry_stem(entry: &Path) -> &str {
 /// The constructor every library carries (`library-init.ll`), made an object once per build.
 const LIBRARY_INIT: &str = include_str!("library-init.ll");
 
+/// Whether the entry module's IR (`main.ll`, beside the entry object that link-objects.json
+/// lists first) carries the compiler's own library constructor, as Stage 3 with
+/// `upstream/stage3/0036` emits for a program with exports and no `main`; the driver's
+/// `library-init.ll` stands in for it otherwise.
+fn entry_has_constructor(objects: &[String]) -> bool {
+    objects
+        .first()
+        .and_then(|entry| fs::read_to_string(Path::new(entry).with_extension("ll")).ok())
+        .is_some_and(|ir| ir.contains("@__cinch_reclaim_init"))
+}
+
 /// llc beside the clang a build uses, so the constructor and Cinch's own IR go through one
 /// LLVM; `llc` from PATH when clang is named without a directory.
 fn llc_beside(clang: &str) -> String {
@@ -468,16 +479,18 @@ fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, l
         .collect();
     let lib_dir = out.join("lib");
     fs::create_dir_all(&lib_dir).map_err(|e| format!("create {}: {e}", lib_dir.display()))?;
-    let init_ll = lib_dir.join("library-init.ll");
-    let init_o = lib_dir.join("library-init.o");
-    fs::write(&init_ll, LIBRARY_INIT).map_err(|e| format!("write {}: {e}", init_ll.display()))?;
     let s = |p: &Path| p.to_string_lossy().into_owned();
-    run(
-        &[llc_beside(&clang), format!("-mtriple={}", base.target), "-relocation-model=pic".into(), "-filetype=obj".into(),
-          s(&init_ll), "-o".into(), s(&init_o)],
-        "make the library constructor an object",
-    )?;
-    objects.push(s(&init_o));
+    if !entry_has_constructor(&objects) {
+        let init_ll = lib_dir.join("library-init.ll");
+        let init_o = lib_dir.join("library-init.o");
+        fs::write(&init_ll, LIBRARY_INIT).map_err(|e| format!("write {}: {e}", init_ll.display()))?;
+        run(
+            &[llc_beside(&clang), format!("-mtriple={}", base.target), "-relocation-model=pic".into(), "-filetype=obj".into(),
+              s(&init_ll), "-o".into(), s(&init_o)],
+            "make the library constructor an object",
+        )?;
+        objects.push(s(&init_o));
+    }
     objects.push(s(&pic_object(base, &out.join("base"), &clang)?));
     objects.extend(route.first().cloned());
     let name = format!("lib{}", stem.replace('-', "_"));
