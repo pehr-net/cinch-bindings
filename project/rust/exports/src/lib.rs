@@ -1,5 +1,5 @@
 //! `library!()`: a Cinch library's exports as Rust functions, read from the manifest
-//! cinch-project writes beside the library (cinch-arrow's project/src/exports.rs says what it
+//! cinch-project writes beside the library (cinch-bindings' project/src/exports.rs says what it
 //! holds), each time the crate compiles. The items exist only in the compiler; nothing is
 //! written to a file a person keeps.
 //!
@@ -8,12 +8,12 @@
 //! integer after it, its length) takes `impl AsRef<[u8]>`, so a `&str`, `String`, `&[u8]` or
 //! `Vec<u8>`; a number takes its C type. Such a function is safe to call: an export reads the
 //! memory a call lends during the call only, runs on the caller's thread and cannot unwind
-//! (cinch-arrow's project/README.md, "Library mode", the rule a caller keeps). An export with a
+//! (cinch-bindings' project/README.md, "Library mode", the rule a caller keeps). An export with a
 //! bare pointer argument is an `unsafe fn`, the caller vouching for the pointer; one whose
 //! types no route passes yet is left out, and the manifest names it.
 //!
 //! This macro is the one exception to "configure; never generate code" the rust route holds
-//! (cinch-arrow's docs/cross-language.md, "The macro"): it expands only the library's own export
+//! (cinch-bindings' docs/cross-language.md, "The macro"): it expands only the library's own export
 //! declarations, inside the compiler, and nothing is written out. The fallback within the rule,
 //! should the exception be withdrawn or a build refuse proc macros, is one fixed function in
 //! the crate root, `call(name, args: &[Arg]) -> Result<Value, CallError>`, that finds the export

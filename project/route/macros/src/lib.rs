@@ -21,7 +21,7 @@
 //! type decides. A symbol that does not read this way is a `compile_error!` naming it.
 //!
 //! This macro is the one exception to "configure; never generate code" the crates and pypi
-//! routes hold (cinch-arrow's docs/cross-language.md, "The macro"): it expands only the
+//! routes hold (cinch-bindings' docs/cross-language.md, "The macro"): it expands only the
 //! program's own import declarations, inside the compiler, and nothing is written out. The
 //! fallback within the rule differs by route. For pypi it is complete: one fixed bridge
 //! function, `py_call(dotted name, args, kwargs)`, resolves the name with getattr when it runs

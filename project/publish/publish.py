@@ -9,7 +9,7 @@ version, description and licence, and its `[publish]` table the rest (cinch-arro
 project/README.md, "Publishing to PyPI and crates.io", names every key). STEM is the entry
 file's stem, the package's name on PyPI and crates.io. LIB is the library cinch-project linked
 (the shared one for pypi, the static one for cargo) and JSON its exports manifest. FILES is
-where the driver wrote its fixed files, laid out as cinch-arrow's `project/` is
+where the driver wrote its fixed files, laid out as cinch-bindings' `project/` is
 (python/cinch_library.py, rust/build.rs, rust/lib.rs, rust/exports/, publish/).
 
 pypi writes DIR as a PyPI project: pyproject.toml, README.md, the licence files, the loader

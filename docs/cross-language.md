@@ -1,6 +1,6 @@
 # Cinch across languages: the routes
 
-The Cinch Bindings project, one of our three Cinch projects (README.md, "Three projects").
+The Cinch Bindings project, one of our three Cinch projects (the fork's `pehr/projects` branch has the table).
 
 Cinch advances as a language only if what it builds can be called conveniently from Python and
 from Rust, and if it can itself call libraries from PyPI and from crates.io (Pehr, 2026-12-22).
@@ -39,8 +39,8 @@ one or all of the named routes**, for example `--route python` or `--route all`;
 with no option, stays the default and unchanged. Surgery the routes need is kept behind that
 option, so it never weighs on a build that does not ask for it.
 
-Compiler changes are kept as patches beside the others (`upstream/stage3/`, the ledger in
-`upstream/README.md`) and sent upstream only when Pehr decides, item by item. Our half, the
+Compiler changes are kept as patches beside the others (the Cinch Patch Series' `stage3/`, the ledger in
+its `README.md`) and sent upstream only when Pehr decides, item by item. Our half, the
 driver, the shims and the packaging, lives here until a contributor or a second user makes a
 repository of its own worth having.
 
@@ -171,7 +171,7 @@ The Python half needs no instantiation at all in principle (a call by name is da
 shares the Rust half's per-import symbol, since Stage 3 calls a foreign import by symbol.
 
 **No Stage 3 change was needed.** Everything is in the driver, so nothing is behind a
-`--route` compiler option yet, and nothing was added to `upstream/stage3/`. What a `--route`
+`--route` compiler option yet, and nothing was added to the series' `stage3/`. What a `--route`
 build of the compiler could do better, for when it is wanted:
 
 1. **Emit the checked foreign import table as data** (symbol, ABI types, effects) beside a

@@ -1,20 +1,19 @@
 # Cinch build output: interfaces, packed archives, LLVM IR, executables.
 build/
 *.ll
-/main
 # LLVM IR that is source: the constructor every library carries.
 !/project/src/library-init.ll
 
-# The demo's output file, and any Arrow files brought in to test against.
-*.arrow
+# Rust build output, should a crate here ever be built outside the VM's target directories.
+/target/
 
 # Editor litter (vim swap files of every letter, not only .swp).
 .*.sw?
 *~
 
-# A run's leavings: deploy and check logs (scratch/README.md says what goes here).
+# A run's leavings: describe's pages, check logs (scratch/README.md says what goes here).
 /scratch/*
 !/scratch/README.md
 
-# Python caches of infra/'s scripts.
+# Python caches of project/'s and bench/'s scripts.
 __pycache__/

@@ -366,7 +366,7 @@ const LIBRARY_INIT: &str = include_str!("library-init.ll");
 
 /// Whether the entry module's IR (`main.ll`, beside the entry object that link-objects.json
 /// lists first) carries the compiler's own library constructor, as Stage 3 with
-/// `upstream/stage3/0036` emits for a program with exports and no `main`; the driver's
+/// the Cinch Patch Series' `stage3/0036` emits for a program with exports and no `main`; the driver's
 /// `library-init.ll` stands in for it otherwise.
 fn entry_has_constructor(objects: &[String]) -> bool {
     objects

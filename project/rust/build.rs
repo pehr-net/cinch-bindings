@@ -7,7 +7,7 @@
 //! Where the driver and its compiler are is configuration of the host, not of the crate:
 //! `CINCH_PROJECT`, the cinch-project executable, and `CINCH_STAGE`, the Stage 3 directory it
 //! builds with (`build/bootstrap/stage3`), are required; `CINCH_OPT` is the optimisation level
-//! (2 unless set). cinch-arrow's project/README.md, "Routes", has the rest.
+//! (2 unless set). cinch-bindings' project/README.md, "Routes", has the rest.
 //!
 //! A crate `cinch-project --make-cargo` packs carries the library already built, under
 //! `prebuilt/<target>/` beside its Cargo.toml (`lib<name>.a` and its exports manifest), and

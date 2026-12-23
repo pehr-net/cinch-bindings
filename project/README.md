@@ -123,7 +123,7 @@ the Cinch type. The wheel is packed by `python/wheel.py`, run by the driver with
 zipfile; `wheel pack` replaces it on a host that carries the `wheel` package.
 
 **rust**: a library's crate is one Cargo.toml, beside the program's entry and named for it:
-this repository's own (`../Cargo.toml`) is cinch-arrow's. It names the driver's fixed build
+cinch-arrow's (its `Cargo.toml`, beside `cinch-arrow.cinch`) is one. It names the driver's fixed build
 script and crate root (`rust/build.rs`, `rust/lib.rs`) and depends on the macro that binds
 the exports (`rust/exports`, a procedural macro):
 
@@ -182,7 +182,7 @@ root: `version`, `description`, `license` (SPDX) and `license-file` are Cinch's 
 `cinch pkg licenses` reads too; a `[publish]` table, which Cinch's tools ignore, holds the
 rest. The version is the repository's one number, and a release moves it there. The names on
 PyPI and crates.io are the entry's stem, as the routes name them (`cinch-arrow`, imported as
-`cinch_arrow`). cinch-arrow's own (`../package.toml`) shows every key:
+`cinch_arrow`). cinch-arrow's own (its `package.toml`) shows every key:
 
 | key | PyPI | crates.io |
 |---|---|---|
@@ -379,7 +379,7 @@ function is refused by rustc, so it is called through a safe function of a crate
 - **The bridge is a crate built from configuration.** `DIR/Cargo.toml` lists the crates the
   program may call, locked in its `Cargo.lock` (`python3 infra/lock.py --crate DIR`), and
   roots its library at `route/bridge.rs`, the same file for every program, as a
-  `staticlib`; cinch-arrow's is `routes/crates`. The build hands it the imports in
+  `staticlib`; this repository's route checks use `routes/crates`. The build hands it the imports in
   `CINCH_ROUTE_IMPORTS`, and the route's macro crate (`route/macros`) turns each line into one
   instantiation of a fixed macro of `route/src/lib.rs` (`rust_import!`, `python_import!`):
   an `extern "C"` function under the declared symbol, its arguments and result converted by

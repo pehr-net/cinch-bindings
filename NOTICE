@@ -1,9 +1,7 @@
-cinch-arrow
+cinch-bindings
 Copyright 2026 Pehr Anderson
 
 Licensed under the Apache License, Version 2.0; see LICENSE.
 
-An independent implementation of the Apache Arrow columnar format and IPC formats,
-written in deference to their authors. Not affiliated with or endorsed by the Apache
-Software Foundation, the Apache Arrow project or the Cinch project. Apache Arrow and
-Arrow are trademarks of the Apache Software Foundation.
+Written in deference to the authors of Cinch. Not affiliated with or endorsed by the Cinch
+project.

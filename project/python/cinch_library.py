@@ -1,7 +1,7 @@
 """A Cinch library as a Python module.
 
 This file is the same in every wheel `cinch-project --route python` builds: it is the
-package's `__init__.py`, copied from cinch-arrow's `project/python/cinch_library.py`. It
+package's `__init__.py`, copied from cinch-bindings' `project/python/cinch_library.py`. It
 loads the library beside it and binds each export the library's `exports.json` names, also
 beside it, which the driver wrote from the program's own `foreign export` declarations. So
 `import cinch_arrow; cinch_arrow.sum(path)` calls the Cinch function `sum` with nothing
@@ -14,7 +14,7 @@ of kind `bytes` (a `RawPtr U8` and the integer after it, its length) takes `byte
 (or a `bool`) in its C type's range, else OverflowError, and refuses a `float` (TypeError); a
 float takes an `int` or a `float`; a pointer takes an address. docs/route-types.md in
 cinch-arrow lists every type. The memory a call lends is read during the call
-only, which is the rule an export keeps (cinch-arrow's project/README.md, "Library mode").
+only, which is the rule an export keeps (cinch-bindings' project/README.md, "Library mode").
 ctypes releases the GIL around each call, and an export may be called from several threads.
 """
 
