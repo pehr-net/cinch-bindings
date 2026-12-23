@@ -65,3 +65,83 @@ A static library holds the whole standard library object and runtime, unstripped
 for cinch-arrow); the caller's link keeps what is used. The shared one is 5 MB.
 
 What the compiler could do instead is in docs/cross-language.md, "Library mode on Stage 3".
+
+## Routes
+
+```bash
+cinch-project ... --route crates|pypi|all [--crates DIR] ENTRY
+```
+
+A program calls a Rust function from a crate, or a Python function from a package, by
+declaring it and nothing else. The symbol of a foreign import is the Rust path, or `py:` and
+the Python dotted name (`py:.name` is a method or attribute of the first argument):
+
+```cinch
+import route/held
+
+foreign import ccall "memchr::memmem::find" find: Held -> Held -> [IO] I64
+foreign import ccall "regex::Regex::new" regex-new: Held -> [IO] Held
+foreign import ccall "py:pyarrow.compute.sum" pc-sum: Held -> [IO] Held
+foreign import ccall "py:.as_py" as-py: Held -> [IO] I64
+
+main: [IO] Int
+main = do
+  at <- with-text "hello, world" (\h -> with-text "world" (\n -> find h n))
+  ...
+```
+
+`--route` names the routes the build serves: `crates` (symbols with `::`), `pypi` (symbols
+starting `py:`), or `all`. `--crates DIR` names the program's crates manifest; without it the
+build uses `route/default`, which holds no crate but the route itself, so a program still
+reaches Rust's standard library and Python's (`routes/default.cinch`). With no `--route` the
+build is the default, unchanged, and such an import fails at the link.
+
+**What a declaration says.** The Cinch types are what crosses, and choose the conversion;
+the Rust function's own parameter types come from the function, by inference:
+
+| declared | a Rust parameter receives | a Rust result | to Python | from Python |
+|---|---|---|---|---|
+| `I64`, `U8`, `F64`, ... (machine scalars) | that scalar or any integer it fits, checked; `I64` is a `u64` or `usize` parameter's bits | a scalar or `bool`; `None` and `Err` give the failure value (`I64`'s minimum, `failed-i64`) | `int`, `float` | `int` (`I64` taken modulo 2^64), `float`; `None` and an exception give the failure value |
+| `Held` | lent: `&T` or `&mut T` of the value held, `&[u8]`, `&str` or `&Path` of text or bytes | held: any value; `Err` and `None` give an empty `Held` | the object; a view of text as `str`, of bytes as `bytes`; an empty `Held` as `None` | held, `None` included; an exception gives an empty `Held` |
+| `Given` (`give h`) | the value held, moved out; text or bytes as `String`, `Vec<u8>` or `PathBuf` | as `Held` | as `Held` | as `Held` |
+| `Unit` (result only) | | dropped; an `Err` is kept | | dropped |
+
+`route/held` gives the rest: `with-text` and `with-bytes` lend Cinch text or bytes to a
+callback as a `Held` view, released when it returns; `held-ok` says whether a call's `Held`
+holds a value; `held-text` reads text back (a Rust string or bytes, a Python object's
+`str()`); `route-error` gives the error the last failed call kept; `release` drops a `Held`,
+which the program does for every one it gets. A `Held` is used on the thread that made it.
+A generic Rust function names its type arguments in the path (`"f::<i64>"`); an `unsafe`
+function is refused by rustc, so it is called through a safe function of a crate.
+
+**What a build does.**
+
+- **The declarations are read as data.** Every `foreign import ccall` line in the program's
+  modules whose symbol is a route's, with its declared types (one line each; a type the
+  table above does not hold is refused, naming the import).
+- **The bridge is a crate built from configuration.** `DIR/Cargo.toml` lists the crates the
+  program may call, locked in its `Cargo.lock` (`python3 infra/lock.py --crate DIR`), and
+  roots its library at `route/bridge.rs`, the same file for every program, as a
+  `staticlib`; cinch-arrow's is `routes/crates`. The build hands it the imports in
+  `CINCH_ROUTE_IMPORTS`, and the route's macro crate (`route/macros`) turns each line into one
+  instantiation of a fixed macro of `route/src/lib.rs` (`rust_import!`, `python_import!`):
+  an `extern "C"` function under the declared symbol, its arguments and result converted by
+  traits chosen by the declared types. Nothing is written as source; the instantiations
+  exist only inside rustc, as a derive's do.
+- **The bridge joins the program as one object.** Its static library is merged into one
+  relocatable object (`ld.lld -r`, taking what the declared symbols need) and every symbol
+  but those the program imports is made local (`llvm-objcopy --keep-global-symbols`), as
+  `--lib` does with the runtime: the bridge's Rust standard library and allocator never
+  meet the runtime's, and a symbol may hold `:` and `.`, which a shared library's export
+  list cannot. The libraries the bridge needs natively (libpython for `pypi`) join the link.
+- **Python is CPython, embedded** (pyo3), started at the first Python call; a name is
+  resolved at its first call (the longest prefix that imports as a module, then attributes)
+  and kept. Packages are those installed beside the interpreter: on the VMs, Debian's.
+- **`route/held` joins the program's sources** from `route/cinch`, after the program's own
+  root.
+
+Each call through a route costs what its conversions cost: 2 ns more than a hand-written
+C-ABI shim on a call with no argument (`routes/calls.cinch`, the README's "Speed" has the
+figures). A misuse found at run time (a `Held` of another type than the parameter, one
+holding nothing, lent mutably twice in one call, an argument that does not fit) stops the
+process with a message naming the import; nothing unwinds into Cinch.
