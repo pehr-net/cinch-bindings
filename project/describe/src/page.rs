@@ -16,7 +16,7 @@ pub fn render(d: &Description, spec: &str, docs: Docs) -> String {
     let _ = writeln!(out, "# {} {} ({})\n", d.name, d.version, d.registry);
     let items: Vec<&Item> = d.sections.iter().flat_map(|s| &s.items).collect();
     let calls: Vec<_> = items.iter().filter_map(|i| i.decl.as_ref()).collect();
-    let ready = calls.iter().filter(|c| c.callable()).count();
+    let ready = calls.iter().filter(|c| c.carried()).count();
     let _ = writeln!(
         out,
         "How a Cinch program calls `{}` through the `{route}` route. Read from {}. Each declaration is the \
@@ -26,7 +26,14 @@ pub fn render(d: &Description, spec: &str, docs: Docs) -> String {
          and never kept as code: the declarations stay the program's to write.\n",
         d.name, d.source
     );
-    let _ = writeln!(out, "{} calls described, {ready} callable as declared, {} with a type not carried yet.\n", calls.len(), calls.len() - ready);
+    let _ = writeln!(
+        out,
+        "{} calls described: {ready} whose every type is one the routes carry, {} with a type not carried yet. \
+         A declaration follows the routes' type rules and is not compiled here; the ones routes/describe takes \
+         from this page are built and called by `python3 infra/stage3.py describe --check`.\n",
+        calls.len(),
+        calls.len() - ready
+    );
     if let Some(doc) = &d.doc {
         let _ = writeln!(out, "{}\n", show_doc(doc, docs));
     }

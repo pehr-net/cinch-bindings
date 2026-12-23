@@ -1,0 +1,120 @@
+-- | Declarations from the pypi pages `cinch-project describe` writes, built and run through
+-- the pypi route: each `foreign import` naming semver or json is a page's line word for word
+-- (`infra/stage3.py describe --check` refuses one that is not). semver is not one of the VM's
+-- packages: its wheel, as describe/python/fetch.py unpacked it, is put first on `sys.path`
+-- from the one argument. Each check prints `ok NAME` or `FAIL NAME: ...`; the exit status is
+-- the number that failed.
+--
+--   python3 infra/stage3.py program routes/describe/pypi.cinch --patched --route pypi --crates routes/describe \
+--     --run -- /var/lib/cinch-arrow/src/describe/pypi/semver-3.2.2
+
+import arrow/buf (i64-text)
+import data/bool
+import data/core
+import data/list
+import data/machine
+import data/option
+import data/result
+import data/string
+import effect/process
+import route/held
+import route/py
+
+-- scratch/describe/pypi-semver-3.2.2.md
+foreign import ccall "py:semver.Version.parse(optional_minor_and_patch=)" version-parse: Held -> Held -> [IO] Held
+foreign import ccall "py:semver.compare" compare: Held -> Held -> [IO] I64
+
+-- scratch/describe/pypi-json-python3.14.md
+foreign import ccall "py:json.dumps(skipkeys=, ensure_ascii=, check_circular=, allow_nan=, cls=, indent=, separators=, default=, sort_keys=, **)" dumps: Held -> Held -> Held -> Held -> Held -> Held -> Held -> Held -> Held -> Held -> Held -> [IO] Held
+
+-- The check's own: the wheel's directory first on sys.path.
+foreign import ccall "py:importlib.import_module" import-module: Held -> [IO] Held
+foreign import ccall "py:getattr" get-attr: Held -> Held -> [IO] Held
+foreign import ccall "py:.insert" list-insert: Held -> I64 -> Held -> [IO] Unit
+
+say: String -> [IO] Unit
+say s = ioWrite (string-to-bytes (string-concat s "\n"))
+
+ok: String -> [IO] Int
+ok name = do
+  _ <- say (string-concat "ok " name)
+  0
+
+fail: String -> String -> String -> [IO] Int
+fail name got want = do
+  _ <- say (string-concat-all ["FAIL ", name, ": got ", got, ", want ", want])
+  1
+
+is-i64: String -> I64 -> I64 -> [IO] Int
+is-i64 name want got = if eq-i64 want got then ok name else fail name (i64-text got) (i64-text want)
+
+text-of: Held -> [IO] Option String
+text-of h = do
+  t <- held-text h
+  _ <- release h
+  t
+
+is-text: String -> String -> Option String -> [IO] Int
+is-text name want got = case got of
+  Some t -> if t == want then ok name else fail name (string-concat-all ["\"", t, "\""]) want
+  None -> fail name "no text" want
+
+-- | `dir` first on Python's module path.
+path-first: String -> [IO] Unit
+path-first dir = do
+  sys <- with-text "sys" (\t -> import-module t)
+  path <- with-text "path" (\t -> get-attr sys t)
+  _ <- with-text dir (\t -> list-insert path 0 t)
+  _ <- release path
+  release sys
+
+semver-checks: [IO] Int
+semver-checks = do
+  skip <- omit
+  v <- with-text "1.2.3" (\t -> version-parse t skip)
+  vt <- text-of v
+  a <- is-text "semver.Version.parse(\"1.2.3\"), str()" "1.2.3" vt
+  older <- with-text "1.0.0" (\x -> with-text "2.0.0" (\y -> compare x y))
+  b <- is-i64 "semver.compare(\"1.0.0\", \"2.0.0\")" (-1) older
+  same <- with-text "2.0.0" (\x -> with-text "2.0.0" (\y -> compare x y))
+  c <- is-i64 "semver.compare(\"2.0.0\", \"2.0.0\")" 0 same
+  yes <- py-bool True
+  short <- with-text "1.2" (\t -> version-parse t yes)
+  st <- text-of short
+  d <- is-text "semver.Version.parse(\"1.2\", optional_minor_and_patch=True)" "1.2.0" st
+  _ <- release yes
+  _ <- release skip
+  a + b + c + d
+
+json-checks: [IO] Int
+json-checks = do
+  obj <- kwargs
+  _ <- kw-i64 obj "b" 2
+  _ <- kw-i64 obj "a" 1
+  skip <- omit
+  yes <- py-bool True
+  sorted <- dumps obj skip skip skip skip skip skip skip skip yes skip
+  st <- text-of sorted
+  a <- is-text "json.dumps({b: 2, a: 1}, sort_keys=True), indent omitted" "{\"a\": 1, \"b\": 2}" st
+  plain <- dumps obj skip skip skip skip skip skip skip skip skip skip
+  pt <- text-of plain
+  b <- is-text "json.dumps({b: 2, a: 1}), every keyword omitted" "{\"b\": 2, \"a\": 1}" pt
+  _ <- release yes
+  _ <- release skip
+  _ <- release obj
+  a + b
+
+main: [IO] Int
+main = do
+  words <- process-args
+  case words of
+    Ok (Cons dir Nil) -> do
+      _ <- path-first dir
+      s <- semver-checks
+      j <- json-checks
+      let failed = s + j
+      _ <- say (string-concat-all ["routes/describe/pypi.cinch: ", string-from-int failed, " checks failed"])
+      failed
+    _ -> do
+      _ <- say "usage: pypi WHEEL-DIR (semver's unpacked wheel)"
+      64

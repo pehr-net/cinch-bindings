@@ -1,0 +1,113 @@
+-- | Declarations from the crates pages `cinch-project describe` writes, built and run through
+-- the crates route: each `foreign import` naming semver or base64 is a page's line word for
+-- word (`infra/stage3.py describe --check` refuses one that is not). Each check prints
+-- `ok NAME` or `FAIL NAME: ...`; the exit status is the number that failed.
+--
+--   python3 infra/stage3.py program routes/describe/crates.cinch --patched --route crates --crates routes/describe --run
+
+import arrow/buf (i64-text)
+import data/bool
+import data/core
+import data/list
+import data/machine
+import data/option
+import data/string
+import route/held
+
+-- scratch/describe/crates-semver-1.0.28.md
+foreign import ccall "semver::Version::parse" version-parse: Held -> [IO] Held
+foreign import ccall "<semver::Version as ToString>::to_string" version-to-string: Held -> [IO] Held
+foreign import ccall "semver::VersionReq::parse" version-req-parse: Held -> [IO] Held
+foreign import ccall "semver::VersionReq::matches" version-req-matches: Held -> Held -> [IO] I64
+
+-- scratch/describe/crates-base64-0.23.1.md
+foreign import ccall "base64::alphabet::Alphabet::new" alphabet-new: Held -> [IO] Held
+foreign import ccall "base64::engine::GeneralPurposeConfig::new" general-purpose-config-new: [IO] Held
+foreign import ccall "base64::engine::GeneralPurpose::new" general-purpose-new: Held -> Given -> [IO] Held
+foreign import ccall "<base64::engine::GeneralPurpose as base64::Engine>::encode(_, &[u8])" general-purpose-encode: Held -> Held -> [IO] Held
+foreign import ccall "<base64::engine::GeneralPurpose as base64::Engine>::decode(_, &[u8])" general-purpose-decode: Held -> Held -> [IO] Held
+foreign import ccall "base64::encode(&[u8])" encode: Held -> [IO] Held
+foreign import ccall "base64::decode(&[u8])" decode: Held -> [IO] Held
+
+say: String -> [IO] Unit
+say s = ioWrite (string-to-bytes (string-concat s "\n"))
+
+ok: String -> [IO] Int
+ok name = do
+  _ <- say (string-concat "ok " name)
+  0
+
+fail: String -> String -> String -> [IO] Int
+fail name got want = do
+  _ <- say (string-concat-all ["FAIL ", name, ": got ", got, ", want ", want])
+  1
+
+is-i64: String -> I64 -> I64 -> [IO] Int
+is-i64 name want got = if eq-i64 want got then ok name else fail name (i64-text got) (i64-text want)
+
+-- | The text of `h`, then `h` released.
+text-of: Held -> [IO] Option String
+text-of h = do
+  t <- held-text h
+  _ <- release h
+  t
+
+is-text: String -> String -> Option String -> [IO] Int
+is-text name want got = case got of
+  Some t -> if t == want then ok name else fail name (string-concat-all ["\"", t, "\""]) want
+  None -> fail name "no text" want
+
+semver-checks: [IO] Int
+semver-checks = do
+  v <- with-text "1.2.3" (\t -> version-parse t)
+  shown <- version-to-string v
+  at <- text-of shown
+  a <- is-text "semver::Version::parse(\"1.2.3\"), to_string" "1.2.3" at
+  req <- with-text ">=1.2.0, <2.0.0" (\t -> version-req-parse t)
+  inside <- version-req-matches req v
+  b <- is-i64 "semver::VersionReq::matches(\">=1.2.0, <2.0.0\", 1.2.3)" 1 inside
+  w <- with-text "2.1.0" (\t -> version-parse t)
+  outside <- version-req-matches req w
+  c <- is-i64 "semver::VersionReq::matches(\">=1.2.0, <2.0.0\", 2.1.0)" 0 outside
+  bad <- with-text "1.q.r" (\t -> version-parse t)
+  parsed <- held-ok bad
+  e <- route-error
+  d <- case e of
+    Some t -> if not parsed && string-has-substring "unexpected character" t then ok "semver::Version::parse(\"1.q.r\") fails, its error kept"
+              else fail "semver::Version::parse(\"1.q.r\")" t "a failure naming an unexpected character"
+    None -> fail "semver::Version::parse(\"1.q.r\")" "no error" "a failure naming an unexpected character"
+  _ <- release v
+  _ <- release w
+  _ <- release req
+  _ <- release bad
+  a + b + c + d
+
+base64-checks: [IO] Int
+base64-checks = do
+  alphabet <- with-text "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/" (\t -> alphabet-new t)
+  config <- general-purpose-config-new
+  given <- give config
+  engine <- general-purpose-new alphabet given
+  encoded <- with-text "hello, world" (\t -> general-purpose-encode engine t)
+  at <- text-of encoded
+  a <- is-text "<GeneralPurpose as Engine>::encode(\"hello, world\")" "aGVsbG8sIHdvcmxk" at
+  decoded <- with-text "aGVsbG8sIHdvcmxk" (\t -> general-purpose-decode engine t)
+  bt <- text-of decoded
+  b <- is-text "<GeneralPurpose as Engine>::decode(\"aGVsbG8sIHdvcmxk\")" "hello, world" bt
+  free <- with-text "hello, world" (\t -> encode t)
+  ct <- text-of free
+  c <- is-text "base64::encode(\"hello, world\")" "aGVsbG8sIHdvcmxk" ct
+  back <- with-text "aGVsbG8sIHdvcmxk" (\t -> decode t)
+  dt <- text-of back
+  d <- is-text "base64::decode(\"aGVsbG8sIHdvcmxk\")" "hello, world" dt
+  _ <- release engine
+  _ <- release alphabet
+  a + b + c + d
+
+main: [IO] Int
+main = do
+  s <- semver-checks
+  b <- base64-checks
+  let failed = s + b
+  _ <- say (string-concat-all ["routes/describe/crates.cinch: ", string-from-int failed, " checks failed"])
+  failed

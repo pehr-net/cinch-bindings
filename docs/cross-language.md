@@ -225,4 +225,5 @@ declaration's types from the same description instead of the declaration repeati
    only as what the routes are timed against.
 4. `describe` for both registries (above): a package named, its page of declarations.
    Working for semver and base64 from crates.io, semver from PyPI and `json`, checked on chatg
-   by `stage3.py describe` (2026-12-23).
+   by `stage3.py describe --check` (2026-12-23), which builds and calls declarations taken
+   from the pages word for word: 11 through `crates`, 3 through `pypi`, all answers right.

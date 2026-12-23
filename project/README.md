@@ -411,6 +411,7 @@ process with a message naming the import; nothing unwinds into Cinch.
 cinch-project describe pypi:NAME[@VERSION] [--from DIR] [--out DIR]
 cinch-project describe crates:NAME[@VERSION] --from FILE [--out DIR]
 python3 infra/stage3.py describe pypi:semver crates:base64 ...   # on the VM, pages into scratch/describe/
+python3 infra/stage3.py describe --check   # the sample pages, and declarations taken from them built and called
 ```
 
 A package named, its page written: every public function and type, its documentation as its
@@ -455,11 +456,24 @@ holds the patched Stage 3 tree it is built against). The pages come back to the
 workstation's `scratch/describe/` and are removed from the VM.
 
 **What it writes.** The pages are the product, a few hundred kilobytes for a package the size
-of base64 (2026-12-23: semver's crate 38 calls, 37 callable as declared; base64's 62 and 55;
-semver on PyPI 42 and 42; `json` 11 and 11). The fetched files are a cache, in the VM's
+of base64 (2026-12-23: semver's crate 38 calls, 37 with every type carried; base64's 62 and 55;
+semver on PyPI 42 and 42; `json` 11 and 11). Every type carried means the declaration follows
+the routes' type rules; describe compiles none of them. The fetched files are a cache, in the VM's
 `src/describe/`, each replaced by the next fetch of the same name and version: a few tens of
 kilobytes of JSON a crate, a wheel's unpacked size a Python package. The crate's build is a
 cache in `target/describe-target`.
+
+**What is checked to call as declared.** `describe --check` writes the four sample pages, then
+builds `routes/describe/crates.cinch` and `pypi.cinch` against the patched Stage 3 tree and runs
+them. Every `foreign import` under a `-- scratch/describe/PAGE` comment in those programs must be
+a line of that page word for word, or the check stops before building; each program then calls
+its imports and compares the answer. 2026-12-23 on chatg: crates, 11 declarations (semver's
+`Version::parse`, `to_string`, `VersionReq::parse` and `matches`; base64's `Alphabet::new`,
+`GeneralPurposeConfig::new`, `GeneralPurpose::new`, the engine's `encode` and `decode`, the free
+`encode` and `decode`), 8 checks; pypi, 3 declarations (semver's `Version.parse` with
+`optional_minor_and_patch=`, `compare`, and `json.dumps` with every keyword, `sort_keys` given
+and `indent` omitted), 6 checks; all passed. base64's `STANDARD` is a constant no route reads, so
+the check makes the same engine from its alphabet and config.
 
 **What the samples show the routes lack**, in the order the pages meet it: a constant or
 static (base64's `STANDARD` engine, the crate's usual way in) is not a call, so no route

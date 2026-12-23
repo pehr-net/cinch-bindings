@@ -101,8 +101,8 @@ fn run(target: &str, from: Option<&Path>, out: &Path) -> Result<(), String> {
     let data = serde_json::to_string_pretty(&description).map_err(|e| e.to_string())?;
     fs::write(&json, data + "\n").map_err(|e| format!("write {}: {e}", json.display()))?;
     let calls: Vec<_> = description.sections.iter().flat_map(|x| &x.items).filter_map(|i| i.decl.as_ref()).collect();
-    let ready = calls.iter().filter(|c| c.callable()).count();
-    eprintln!("cinch-describe: {} ({} calls, {ready} callable as declared)", md.display(), calls.len());
+    let ready = calls.iter().filter(|c| c.carried()).count();
+    eprintln!("cinch-describe: {} ({} calls, {ready} with every type carried)", md.display(), calls.len());
     Ok(())
 }
 

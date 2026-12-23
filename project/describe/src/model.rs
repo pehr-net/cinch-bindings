@@ -72,8 +72,8 @@ impl Slot {
 }
 
 impl Decl {
-    /// Every parameter and the result is carried.
-    pub fn callable(&self) -> bool {
+    /// Every parameter and the result is a type the routes carry.
+    pub fn carried(&self) -> bool {
         self.result.cinch.is_some() && self.params.iter().all(|p| p.cinch.is_some())
     }
 
@@ -134,7 +134,7 @@ mod tests {
             params: vec![Slot::carried("a", "i64".into(), "I64", ""), Slot::not("b", "&[i64]".into(), "slice")],
             result: Slot::carried("", "()".into(), "Unit", ""),
         };
-        assert!(!d.callable());
+        assert!(!d.carried());
         assert_eq!(d.line(), "foreign import ccall \"f\" f: I64 -> <not carried: &[i64]> -> [IO] Unit");
     }
 }

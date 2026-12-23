@@ -1,0 +1,29 @@
+# The crates routes/describe's checks call: declarations taken word for word from the pages
+# `cinch-project describe` writes, built and run through the crates and pypi routes
+# (project/README.md, "Describing a package"). Configuration only, as routes/crates is.
+# Locked by `python3 infra/lock.py --crate routes/describe`.
+[package]
+name = "cinch-describe-checks"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Standalone: not part of any enclosing workspace.
+[workspace]
+
+[lib]
+name = "cinch_describe_checks"
+path = "../../project/route/bridge.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+cinch-route = { path = "../../project/route", features = ["python"] }
+cinch-route-macros = { path = "../../project/route/macros" }
+# MIT OR Apache-2.0. The versions the sample pages describe (scratch/describe).
+semver = "=1.0.28"
+# MIT OR Apache-2.0.
+base64 = "=0.23.1"
+
+# A panic must never unwind into Cinch.
+[profile.release]
+panic = "abort"
