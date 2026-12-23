@@ -185,11 +185,19 @@ build of the compiler could do better, for when it is wanted:
 Friction 24 (a foreign import is not a value) does not block the routes: `with-text` takes
 a lambda that calls the import by name.
 
-**What is left.** Python's default arguments and keyword arguments have no declared form
-(a call passes positional arguments only); a Rust `Option<&T>` parameter, a callback, a
-struct by value and an iterator are not converted; a `Held` cannot yet be released by
-Cinch's reference counting (`Managed`), so a program releases each; the declarations are
-read one line each.
+**Keyword arguments and the type reference.** A Python declaration names its keywords in
+its symbol, `"py:pyarrow.compute.sum(min_count=)"`, the trailing parameters bound to them
+in order, with `*` and `**` for a spread sequence and mapping (a `kwargs` dict built with
+route/py), and `omit` leaving a keyword to Python's default; a Rust declaration may give its
+parameters' Rust types the same way, `"...::digest(&[u8])"`, for a generic parameter. Both are
+read by the existing macro from the program's own declaration, so they stay inside "The
+macro" exception. Every type each route passes, how to build it from Cinch, and what is not
+supported is in [route-types.md](route-types.md), each row backed by a test.
+
+**What is left.** A Rust `Option<T>` parameter by value, an `Option<&T>` result of a
+non-scalar, a callback, a struct by value and an iterator are not converted; an export cannot
+return text or bytes; a `Held` cannot yet be released by Cinch's reference counting
+(`Managed`), so a program releases each; the declarations are read one line each.
 
 ## Order
 

@@ -176,6 +176,7 @@ import route/held
 foreign import ccall "memchr::memmem::find" find: Held -> Held -> [IO] I64
 foreign import ccall "regex::Regex::new" regex-new: Held -> [IO] Held
 foreign import ccall "py:pyarrow.compute.sum" pc-sum: Held -> [IO] Held
+foreign import ccall "py:pyarrow.compute.sum(min_count=)" pc-sum-min: Held -> I64 -> [IO] Held
 foreign import ccall "py:.as_py" as-py: Held -> [IO] I64
 
 main: [IO] Int
@@ -185,7 +186,11 @@ main = do
 ```
 
 `python3 infra/stage3.py routes --patched` builds and runs `routes/calls.cinch` (a call of
-each kind, checked, then timed) and `routes/default.cinch` on the VM.
+each kind, checked, then timed), `routes/default.cinch` and `routes/types.cinch` (every type
+each way, keyword calls), the refused shapes of `routes/refused/`, and the export routes' type
+test `routes/exports/`, on the VM. **[docs/route-types.md](../docs/route-types.md) lists every
+type each route passes, in each direction, how to construct it from Cinch, and what is not
+supported**, each row naming its test.
 
 `--route` names the routes the build serves: `crates` (symbols with `::`), `pypi` (symbols
 starting `py:`), `imports` for both, or `all` for these and the export routes above. `--crates DIR` names the program's crates manifest; without it the
@@ -194,20 +199,33 @@ reaches Rust's standard library and Python's (`routes/default.cinch`). With no `
 build is the default, unchanged, and such an import fails at the link.
 
 **What a declaration says.** The Cinch types are what crosses, and choose the conversion;
-the Rust function's own parameter types come from the function, by inference:
+the Rust function's own parameter types come from the function, by inference. The symbol may
+end in a parenthesised list. For Python it binds the trailing parameters, in order, to
+keywords (`name=`), a sequence spread as positional arguments (`*`) or a mapping spread as
+keywords (`**`, last): `"py:json.dumps(indent=, **)"`. For Rust it gives one Rust type per
+parameter (`_` infers it), pinning a generic parameter inference cannot choose:
+`"<sha2::Sha256 as sha2::Digest>::digest(&[u8])"`. Rust has no keyword arguments; an
+optional Rust parameter is `Option<&T>`. Either kind of symbol may end in `~tag`, ignored but
+for telling two declarations of one function apart (`"py:operator.getitem~i64"`). A Python
+name no module holds is a builtin (`"py:int(base=)"`). docs/route-types.md has each type:
 
 | declared | a Rust parameter receives | a Rust result | to Python | from Python |
 |---|---|---|---|---|
 | `I64`, `U8`, `F64`, ... (machine scalars) | that scalar or any integer it fits, checked; `I64` is a `u64` or `usize` parameter's bits | a scalar or `bool`; `None` and `Err` give the failure value (`I64`'s minimum, `failed-i64`) | `int`, `float` | `int` (`I64` taken modulo 2^64), `float`; `None` and an exception give the failure value |
-| `Held` | lent: `&T` or `&mut T` of the value held, `&[u8]`, `&str` or `&Path` of text or bytes | held: any value; `Err` and `None` give an empty `Held` | the object; a view of text as `str`, of bytes as `bytes`; an empty `Held` as `None` | held, `None` included; an exception gives an empty `Held` |
+| `Held` | lent: `&T` or `&mut T` of the value held, `&[u8]`, `&str` or `&Path` of text or bytes; `Option<&T>`, an empty `Held` as `None` | held: any value; `Err` and `None` give an empty `Held` | the object; a view of text as `str`, of bytes as `bytes`; an empty `Held` as `None`; `omit` leaves a keyword out | held, `None` included; an exception gives an empty `Held` |
 | `Given` (`give h`) | the value held, moved out; text or bytes as `String`, `Vec<u8>` or `PathBuf` | as `Held` | as `Held` | as `Held` |
 | `Unit` (result only) | | dropped; an `Err` is kept | | dropped |
 
 `route/held` gives the rest: `with-text` and `with-bytes` lend Cinch text or bytes to a
 callback as a `Held` view, released when it returns; `held-ok` says whether a call's `Held`
-holds a value; `held-text` reads text back (a Rust string or bytes, a Python object's
-`str()`); `route-error` gives the error the last failed call kept; `release` drops a `Held`,
-which the program does for every one it gets. A `Held` is used on the thread that made it.
+holds a value; `held-text` reads text back (a Rust string, bytes or path, a Python object's
+`str()`) and `held-bytes` bytes (a Python `bytes`, `bytearray`, or `tobytes()`);
+`held-none` is an empty `Held`, `None` to Python and to a Rust `Option`; `route-error` gives
+the error the last failed call kept; `release` drops a `Held`, which the program does for
+every one it gets. `route/py`, for the pypi route, builds Python's values from Cinch:
+`py-bool`, `py-str`, `py-bytes`, `py-list-i64` and its kin, `py-tuple`, `kwargs` with
+`kw-i64`, `kw-text` and the rest for a `**` dict, `omit` for a keyword left to its default,
+and reads them back with `py-len`, `py-item-i64`, `py-key`, `py-is-none`. A `Held` is used on the thread that made it.
 A generic Rust function names its type arguments in the path (`"f::<i64>"`); an `unsafe`
 function is refused by rustc, so it is called through a safe function of a crate.
 
