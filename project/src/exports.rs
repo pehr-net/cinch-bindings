@@ -1,0 +1,210 @@
+//! A library's exports as data: each `foreign export ccall` declaration of the program, read
+//! from its source, with the C signature its Cinch type lowers to and the arguments a Rust or
+//! Python caller passes. The driver writes them beside the library as `lib<stem>.exports.json`
+//! (`manifest`), and each route's fixed loader reads that file: nothing writes a binding per
+//! library. project/README.md, "Routes", gives the conventions; this module is where they live.
+//!
+//! The declaration is read as text, as `foreign export ccall "symbol" name: Type` on one line,
+//! and the parameter names from the first equation of `name` (`name p q =`). A type the
+//! routes cannot pass yet (an aggregate, an opaque handle) has no C type in the manifest, and a
+//! loader refuses that export, naming it.
+use cinch_bootstrap::json::{self, Json};
+
+/// One C parameter or result: the Cinch type as written and its C type, if the routes pass it.
+pub struct Slot {
+    pub cinch: String,
+    pub c: Option<&'static str>,
+}
+
+/// One argument a Rust or Python caller passes: `bytes` is two C parameters, a `RawPtr U8`
+/// and the integer after it, its length; every other kind is one parameter of that C type.
+pub struct Arg {
+    pub name: String,
+    pub kind: &'static str,
+    pub params: Vec<usize>,
+}
+
+pub struct Export {
+    pub symbol: String,
+    pub cinch: String,
+    pub declared: String,
+    pub params: Vec<Slot>,
+    pub args: Vec<Arg>,
+    pub result: Slot,
+}
+
+impl Export {
+    /// The name in Rust and Python: the Cinch name with its hyphens as underscores.
+    pub fn name(&self) -> String {
+        self.cinch.replace('-', "_")
+    }
+}
+
+/// The C type of a Cinch type at the boundary, as Stage 3 lowers it (`compiler/cinch/foreign.cinch`,
+/// `parameter-for`): fixed-width scalars, pointers, and Unit (`void`).
+fn c_type(ty: &str) -> Option<&'static str> {
+    let head = ty.split_whitespace().next().unwrap_or("");
+    Some(match head {
+        "I8" => "i8",
+        "I16" => "i16",
+        "I32" => "i32",
+        "I64" | "Isize" => "i64",
+        "U8" => "u8",
+        "U16" => "u16",
+        "U32" => "u32",
+        "U64" | "Usize" => "u64",
+        "F32" => "f32",
+        "F64" => "f64",
+        "RawPtr" | "Ptr" | "MaybeNull" | "Borrowed" => "ptr",
+        "()" | "Unit" => "void",
+        _ => return None,
+    })
+}
+
+/// The parts of a type between top-level arrows, each without the effect row that opens it.
+fn arrows(ty: &str) -> Vec<String> {
+    let (mut parts, mut depth, mut cur) = (vec![], 0i32, String::new());
+    let chars: Vec<char> = ty.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            '-' if depth == 0 && chars.get(i + 1) == Some(&'>') => {
+                parts.push(std::mem::take(&mut cur));
+                i += 2;
+                continue;
+            }
+            _ => {}
+        }
+        cur.push(c);
+        i += 1;
+    }
+    parts.push(cur);
+    parts
+        .into_iter()
+        .map(|p| {
+            let p = p.trim();
+            let p = if p.starts_with('[') { p.find(']').map_or(p, |e| p[e + 1..].trim()) } else { p };
+            // A refined result, `{ x: T | ... }`, crosses as T.
+            let p = match p.strip_prefix('{').and_then(|r| r.split_once(':')) {
+                Some((_, rest)) => rest.split('|').next().unwrap_or(rest).trim(),
+                None => p,
+            };
+            p.trim_matches(|c| c == '(' || c == ')').trim().to_owned()
+        })
+        .map(|p| if p.is_empty() { "()".to_owned() } else { p })
+        .collect()
+}
+
+/// The names the first equation of `name` gives its parameters, if they are plain names.
+fn parameter_names(sources: &[String], name: &str) -> Vec<String> {
+    for line in sources.iter().flat_map(|s| s.lines()) {
+        let mut words = line.split_whitespace();
+        if words.next() != Some(name) {
+            continue;
+        }
+        let rest: Vec<&str> = words.collect();
+        if let Some(eq) = rest.iter().position(|w| *w == "=") {
+            let names = &rest[..eq];
+            if names.iter().all(|w| w.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')) {
+                return names.iter().map(|w| w.replace('-', "_")).collect();
+            }
+        }
+    }
+    vec![]
+}
+
+/// Every `foreign export ccall` the sources declare, by symbol.
+pub fn exports(sources: &[String]) -> Vec<Export> {
+    let mut out: Vec<Export> = vec![];
+    for line in sources.iter().flat_map(|s| s.lines()) {
+        let Some(rest) = line.trim_start().strip_prefix("foreign export ccall \"") else { continue };
+        let Some((symbol, rest)) = rest.split_once('"') else { continue };
+        let Some((cinch, ty)) = rest.split_once(':') else { continue };
+        let (cinch, ty) = (cinch.trim().to_owned(), ty.trim().to_owned());
+        if out.iter().any(|e| e.symbol == symbol) {
+            continue;
+        }
+        let mut parts = arrows(&ty);
+        let result = parts.pop().unwrap_or_default();
+        // A Unit parameter is no C parameter (`answer: () -> I64` takes none).
+        let params: Vec<Slot> = parts
+            .into_iter()
+            .filter(|p| c_type(p) != Some("void"))
+            .map(|p| Slot { c: c_type(&p), cinch: p })
+            .collect();
+        let names = parameter_names(sources, &cinch);
+        let name_of = |i: usize| names.get(i).cloned().unwrap_or_else(|| format!("a{i}"));
+        let mut args = vec![];
+        let mut i = 0;
+        while i < params.len() {
+            let byte_ptr = params[i].cinch.split_whitespace().collect::<Vec<_>>() == ["RawPtr", "U8"];
+            let int_next = params.get(i + 1).and_then(|p| p.c).is_some_and(|c| c.starts_with('i') || c.starts_with('u'));
+            if byte_ptr && int_next {
+                args.push(Arg { name: name_of(i), kind: "bytes", params: vec![i, i + 1] });
+                i += 2;
+            } else {
+                args.push(Arg { name: name_of(i), kind: params[i].c.unwrap_or("unsupported"), params: vec![i] });
+                i += 1;
+            }
+        }
+        out.push(Export {
+            symbol: symbol.to_owned(),
+            cinch,
+            declared: ty,
+            params,
+            args,
+            result: Slot { c: c_type(&result), cinch: result },
+        });
+    }
+    out.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    out
+}
+
+/// The manifest: what a loader needs to bind every export of `file`, a library of `stem`.
+pub fn manifest(stem: &str, files: &[(&str, String)], exports: &[Export]) -> Json {
+    let s = |v: &str| Json::Str(v.to_owned());
+    let slot = |x: &Slot| json::obj([("cinch", s(&x.cinch)), ("c", x.c.map_or(Json::Null, s))]);
+    let list = exports
+        .iter()
+        .map(|e| {
+            json::obj([
+                ("name", s(&e.name())),
+                ("cinch", s(&e.cinch)),
+                ("symbol", s(&e.symbol)),
+                ("type", s(&e.declared)),
+                ("params", Json::Array(e.params.iter().map(slot).collect())),
+                (
+                    "args",
+                    Json::Array(
+                        e.args
+                            .iter()
+                            .map(|a| {
+                                json::obj([
+                                    ("name", s(&a.name)),
+                                    ("kind", s(a.kind)),
+                                    ("params", Json::Array(a.params.iter().map(|&p| Json::Int(p as i128)).collect())),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
+                ("result", slot(&e.result)),
+            ])
+        })
+        .collect();
+    let mut doc = json::obj([
+        ("_", s("DO NOT CHANGE - Autogenerated by cinch-project. Edit the program's foreign export declarations instead.")),
+        ("schema", Json::Int(1)),
+        ("library", s(&stem.replace('-', "_"))),
+        ("exports", Json::Array(list)),
+    ]);
+    if let Json::Object(map) = &mut doc {
+        for (kind, file) in files {
+            map.insert((*kind).to_owned(), s(file));
+        }
+    }
+    doc
+}

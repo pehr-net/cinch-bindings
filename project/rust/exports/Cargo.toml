@@ -1,0 +1,19 @@
+# The macro a Cinch library's crate root calls (project/rust/lib.rs): reads the exports
+# manifest cinch-project writes beside the library (`CINCH_EXPORTS`) and gives the crate one
+# Rust function per export, as the program declares them. Part of cinch-project's rust route;
+# its own crate because a procedural macro must be.
+[package]
+name = "cinch-exports"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# MIT OR Apache-2.0. Tokens and quasi-quoting, the standard way a procedural macro builds items.
+proc-macro2 = "1"
+quote = "1"
+# MIT OR Apache-2.0. Reads the manifest, which is JSON.
+serde_json = "1"

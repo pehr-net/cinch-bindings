@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
 """cinch-arrow timed from Python, against pyarrow, in one process on one clock.
 
-    embed-python.py LIBRARY PATH
+    embed-python.py PATH
 
-Loads LIBRARY, the Cinch library `cinch-project --lib shared` builds from
-cinch-arrow.cinch, with the standard library's ctypes, and times its `cmp_cinch_arrow_sum`
-against what a pyarrow user writes for the same workload (competitors/src/lib.rs keeps
-the same code for the Cinch-side comparison): each around one call that maps the Arrow
-IPC file at PATH, reads its table in place and sums every integer column, nulls as zero.
-Both are timed by time.monotonic_ns, the monotonic clock. Eight rounds, the two
-interleaved in each; prints one line per library per round: name, nanoseconds, sum.
-bench/embed.py drops the first round and takes medians.
+Imports cinch_arrow, the wheel `cinch-project --route python` builds from cinch-arrow.cinch
+and pip installs (the `python` route), and times its `sum` against what a pyarrow user writes
+for the same workload (competitors/src/lib.rs keeps the same code for the Cinch-side
+comparison): each around one call that maps the Arrow IPC file at PATH, reads its table in
+place and sums every integer column, nulls as zero. Both are timed by time.monotonic_ns, the
+monotonic clock. Eight rounds, the two interleaved in each; prints one line per library per
+round: name, nanoseconds, sum. bench/embed.py drops the first round and takes medians.
 
 Exit status: 0 done, 1 the two sums differ, 64 a bad command line.
 """
 
-import ctypes
 import sys
 import time
 
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.ipc as ipc
+
+import cinch_arrow
 
 ROUNDS = 8
 WRAP = 1 << 64
@@ -37,15 +37,11 @@ def pyarrow_sum(path):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 2:
         print(__doc__.split("\n\n")[1].strip(), file=sys.stderr)
         sys.exit(64)
-    library, path = sys.argv[1], sys.argv[2]
-    cmp_cinch_arrow_sum = ctypes.CDLL(library).cmp_cinch_arrow_sum
-    cmp_cinch_arrow_sum.argtypes = [ctypes.c_char_p, ctypes.c_int64]
-    cmp_cinch_arrow_sum.restype = ctypes.c_int64
-    raw = path.encode()
-    sides = [("cinch-arrow", lambda: cmp_cinch_arrow_sum(raw, len(raw))), ("pyarrow", lambda: pyarrow_sum(path))]
+    path = sys.argv[1]
+    sides = [("cinch-arrow", lambda: cinch_arrow.sum(path)), ("pyarrow", lambda: pyarrow_sum(path))]
     for _ in range(ROUNDS):
         sums = []
         for name, call in sides:

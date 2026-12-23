@@ -1,11 +1,11 @@
 //! The `crates` and `pypi` routes: a program calling a Rust function from a crate, or a
 //! Python function from a package, by its foreign import declarations alone.
 //!
-//!     cinch-project ... --route crates|pypi|all [--crates DIR] ENTRY
+//!     cinch-project ... --route crates|pypi|imports|all [--crates DIR] ENTRY
 //!
 //! A foreign import whose symbol is a Rust path (`"memchr::memmem::find"`) is a `crates`
 //! import; one whose symbol starts `py:` (`"py:pyarrow.compute.sum"`) is a `pypi` import.
-//! With `--route`, this reads every such declaration in the program's modules (one line
+//! With `--route crates` or `pypi`, this reads every such declaration in the program's modules (one line
 //! each), and builds the program's bridge: the crate whose manifest is in DIR (default:
 //! the route's own, `route/default`, which holds no crates but Python), its library rooted
 //! at `route/bridge.rs`, with the imports handed to its build as data
@@ -13,8 +13,10 @@
 //! `route/src/lib.rs`; nothing is written as source. The bridge is a static library, linked
 //! into the program as one object whose only global symbols are the ones the program
 //! imports (`bridge`), and the route's Cinch module (`route/held`, from `route/cinch`)
-//! joins the program's sources. Without `--route` none of this runs.
-//! project/README.md, "Routes", says what a program writes.
+//! joins the program's sources. A library (`--lib`, the export routes) takes the bridge into
+//! its merged object the same way. Without an import route, or with no import declared,
+//! none of this runs.
+//! project/README.md, "Calling Rust and Python", says what a program writes.
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -33,14 +35,13 @@ impl Routes {
         self.crates || self.pypi
     }
 
-    /// Add the routes `--route` names: `crates`, `pypi`, `all`, or a comma-separated list.
+    /// Add the import routes a word names: `crates`, `pypi`, or a comma-separated list of them.
     pub fn add(&mut self, value: &str) -> Result<(), String> {
         for word in value.split(',') {
             match word {
                 "crates" => self.crates = true,
                 "pypi" => self.pypi = true,
-                "all" => (self.crates, self.pypi) = (true, true),
-                _ => return Err(format!("--route: no route {word:?} (crates, pypi, all)")),
+                _ => return Err(format!("--route: no route {word:?} (rust, python, exports, crates, pypi, imports, all)")),
             }
         }
         Ok(())
@@ -65,6 +66,17 @@ struct Import {
     symbol: String,
     params: Vec<String>,
     result: String,
+}
+
+/// True when the sources declare a route import, or import `route/held` (which declares
+/// the route's own): the bridge is built only then, so a library built for every route that
+/// calls none links as it would without.
+pub fn declared(routes: Routes, sources: &[String]) -> bool {
+    declared_symbols(sources).iter().any(|s| {
+        s.starts_with("cinch_route::")
+            || (routes.pypi && s.starts_with("py:"))
+            || (routes.crates && s.contains("::"))
+    })
 }
 
 /// The route imports the sources declare, for the routes asked for, each once.

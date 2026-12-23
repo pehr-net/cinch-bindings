@@ -2,10 +2,10 @@
 """Run the Rust and Python benches that call cinch-arrow as a library, and report medians.
 
 The reverse of compare.py: there a Cinch program calls arrow-rs and pyarrow; here a Rust
-program (competitors/src/bin/embed.rs) and a Python one (embed-python.py, ctypes) each
-call cinch-arrow, built by `cinch-project --lib`, and time it against their own library
-in their own process, around one call that maps a file, reads its table and sums every
-column. This writes run-bench.py's int64 file and one per narrower type, runs every
+program (bench/embed-rust, through the cinch-arrow crate) and a Python one (embed-python.py,
+through the cinch_arrow wheel) each call cinch-arrow, built by `cinch-project --route`, and
+time it against their own library in their own process, around one call that maps a file,
+reads its table and sums every column. This writes run-bench.py's int64 file and one per narrower type, runs every
 caller on each, drops the first round as warm-up, and prints each library's median beside
 cinch-arrow's in the same process, and its ratio to it. Every sum must agree, across
 callers too, or the run fails.
@@ -14,7 +14,7 @@ Reconnaissance, as run-bench.py's figures are: one machine, one shape of data.
 
 Usage: embed.py WORK_DIR CALLER=ARGV... ; each CALLER is a name and a command line,
 comma-separated, to which the file's path is appended, e.g.
-  rust=/path/embed-shared  python=python3,-I,bench/embed-python.py,/path/libcinch_arrow.so
+  rust=/path/embed  python=/venv/bin/python,-I,bench/embed-python.py
 The files are written under WORK_DIR and removed when the run ends.
 """
 
