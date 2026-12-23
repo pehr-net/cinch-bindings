@@ -524,7 +524,7 @@ macro_rules! python_import {
 /// The `pypi` route: CPython embedded in the program, calls made by dotted name.
 #[cfg(feature = "python")]
 pub mod py {
-    use super::{Failed, Held, View, fatal, hold, held_value, set_error};
+    use super::{Failed, Held, View, hold, held_value, set_error};
     use pyo3::exceptions::{PyModuleNotFoundError, PyTypeError};
     use pyo3::prelude::*;
     use pyo3::types::{PyBytes, PyFloat, PyString, PyTuple};
@@ -650,11 +650,13 @@ pub mod py {
     }
 
     /// A held value as Python: an object as itself, a view of Cinch text as `str` and of
-    /// bytes as `bytes`, a Rust string, byte vector or scalar as Python's own.
+    /// bytes as `bytes`, a Rust string, byte vector or scalar as Python's own, and an empty
+    /// `Held` as `None`, so a failed call's result fails the next call rather than the
+    /// process.
     impl ToPy for Held {
         fn to_py<'py>(self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
             let (value, kind) = held_value(self);
-            let Some(v) = value.as_deref() else { fatal("an argument holds nothing: it was given away, or the call that returned it failed (route-error)") };
+            let Some(v) = value.as_deref() else { return Ok(py.None().into_bound(py)) };
             if let Some(o) = v.downcast_ref::<Py<PyAny>>() {
                 Ok(o.bind(py).clone())
             } else if let Some(view) = v.downcast_ref::<View>() {
