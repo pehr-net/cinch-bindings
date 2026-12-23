@@ -43,3 +43,8 @@ chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 # A panic must never unwind into Cinch.
 [profile.release]
 panic = "abort"
+# Cargo's fullest optimisation for a release, fat LTO in one codegen unit, so a bench sets
+# Cinch's ThinLTO build against the best build of the route's crates (arrow-rs among them), not cargo's
+# default (thin-local LTO, 16 units). The private runner portbench/README.md, "Integrity".
+lto = "fat"
+codegen-units = 1
