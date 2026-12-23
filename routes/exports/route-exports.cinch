@@ -1,0 +1,115 @@
+-- | A library of one export per type the export routes pass, for docs/route-types.md: Rust
+-- (check.rs, through this directory's crate) and Python (check.py, through the wheel) call
+-- each and must print the same answers. `infra/stage3.py routes` builds and runs both.
+--
+-- `next-T` adds one, wrapping, so a caller sees both the value and the width's edge; a
+-- `RawPtr U8` followed by an integer is one byte-string argument in Rust and Python.
+
+import data/bytes
+import data/bytes-builder
+import data/core
+import data/machine
+import data/nat
+import data/string
+
+next-i8: I8 -> I8
+next-i8 x = wrapping-add-i8 x 1
+next-i16: I16 -> I16
+next-i16 x = wrapping-add-i16 x 1
+next-i32: I32 -> I32
+next-i32 x = wrapping-add-i32 x 1
+next-i64: I64 -> I64
+next-i64 x = wrapping-add-i64 x 1
+next-u8: U8 -> U8
+next-u8 x = wrapping-add-u8 x 1
+next-u16: U16 -> U16
+next-u16 x = wrapping-add-u16 x 1
+next-u32: U32 -> U32
+next-u32 x = wrapping-add-u32 x 1
+next-u64: U64 -> U64
+next-u64 x = wrapping-add-u64 x 1
+next-isize: Isize -> Isize
+next-isize x = wrapping-add-isize x 1
+next-usize: Usize -> Usize
+next-usize x = wrapping-add-usize x 1
+
+half-f64: F64 -> F64
+half-f64 x = div-f64 x 2.0
+half-f32: F32 -> F32
+half-f32 x = div-f32 x 2.0
+
+-- | Several arguments of different types: `a + b * c`.
+mix: I32 -> F64 -> U8 -> F64
+mix a b c = add-f64 (i32-to-f64 a) (mul-f64 b (u8-to-f64 c))
+
+-- | No argument.
+answer: () -> I64
+answer _ = 42
+
+-- | A Unit result.
+nothing: I64 -> [IO] Unit
+nothing x = ()
+
+-- The byte at `p + i`, memory the caller lent for the call. A copy of cinch-arrow.cinch's
+-- `lent-u8` and `lent-null`, kept small until a library module holds them.
+prim lent-u8: RawPtr U8 -> I64 -> U8
+  unsafe llvm {
+    %q = getelementptr i8, ptr %0, i64 %1
+    %v = load i8, ptr %q, align 1
+    ret i8 %v
+  }
+
+prim lent-null: RawPtr U8 -> Bool
+  unsafe llvm {
+    %z = icmp eq ptr %0, null
+    %r = zext i1 %z to i8
+    ret i8 %r
+  }
+
+push-lent: RawPtr U8 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-lent p k i bb =
+  if k == 0 then bb
+    else push-lent p (k - 1) (wrapping-add-i64 i 1) (bb-push-u8 bb (lent-u8 p i))
+
+lent-bytes: RawPtr U8 -> I64 -> Bytes
+lent-bytes p len = if len < 0 then bytes-new 0 else bb-finish (push-lent p (nat-from-i64 len) 0 (bb-with-capacity len))
+
+-- | The sum of `k` bytes from `p + i`, added to `acc`.
+sum-from: RawPtr U8 -> Nat -> I64 -> I64 -> I64
+sum-from p k i acc =
+  if k == 0 then acc
+    else
+      let next = wrapping-add-i64 acc (u8-to-i64 (lent-u8 p i))
+      in sum-from p (k - 1) (wrapping-add-i64 i 1) next
+
+-- | The sum of the `len` bytes at `p`.
+byte-sum: RawPtr U8 -> I64 -> I64
+byte-sum p len = if lent-null p then -1 else if len < 0 then -1 else sum-from p (nat-from-i64 len) 0 0
+
+-- | The characters in the `len` bytes at `p`, or -1 when they are not UTF-8.
+chars: RawPtr U8 -> I64 -> I64
+chars p len =
+  if lent-null p || len < 0 then -1
+    else case string-from-bytes (lent-bytes p len) of
+      None -> -1
+      Some s -> case checked-nat-to-i64 (string-length s) of
+        None -> -1
+        Some n -> n
+
+foreign export ccall "rt_next_i8" next-i8: I8 -> I8
+foreign export ccall "rt_next_i16" next-i16: I16 -> I16
+foreign export ccall "rt_next_i32" next-i32: I32 -> I32
+foreign export ccall "rt_next_i64" next-i64: I64 -> I64
+foreign export ccall "rt_next_u8" next-u8: U8 -> U8
+foreign export ccall "rt_next_u16" next-u16: U16 -> U16
+foreign export ccall "rt_next_u32" next-u32: U32 -> U32
+foreign export ccall "rt_next_u64" next-u64: U64 -> U64
+foreign export ccall "rt_next_isize" next-isize: Isize -> Isize
+foreign export ccall "rt_next_usize" next-usize: Usize -> Usize
+foreign export ccall "rt_half_f64" half-f64: F64 -> F64
+foreign export ccall "rt_half_f32" half-f32: F32 -> F32
+foreign export ccall "rt_mix" mix: I32 -> F64 -> U8 -> F64
+foreign export ccall "rt_answer" answer: () -> I64
+foreign export ccall "rt_nothing" nothing: I64 -> [IO] Unit
+foreign export ccall "rt_byte_sum" byte-sum: RawPtr U8 -> I64 -> I64
+foreign export ccall "rt_chars" chars: RawPtr U8 -> I64 -> I64

@@ -7,10 +7,13 @@ beside it, which the driver wrote from the program's own `foreign export` declar
 `import cinch_arrow; cinch_arrow.sum(path)` calls the Cinch function `sum` with nothing
 written per library.
 
-Each export becomes a function named as the Cinch function, hyphens as underscores. An
-argument of kind `bytes` (a `RawPtr U8` and the integer after it, its length) takes `bytes`,
-a `str` (passed as UTF-8) or a path (`os.fsencode`); a number takes an `int` or a `float` as
-its C type does; a pointer takes an address. The memory a call lends is read during the call
+Each export becomes a function named as the Cinch function, hyphens as underscores, its
+arguments by position or by the Cinch parameter's name (hyphens as underscores). An argument
+of kind `bytes` (a `RawPtr U8` and the integer after it, its length) takes `bytes`, a
+`bytearray`, a `str` (passed as UTF-8) or a path (`os.fsencode`); an integer takes an `int`
+(or a `bool`) in its C type's range, else OverflowError, and refuses a `float` (TypeError); a
+float takes an `int` or a `float`; a pointer takes an address. docs/route-types.md in
+cinch-arrow lists every type. The memory a call lends is read during the call
 only, which is the rule an export keeps (cinch-arrow's project/README.md, "Library mode").
 ctypes releases the GIL around each call, and an export may be called from several threads.
 """
@@ -18,6 +21,7 @@ ctypes releases the GIL around each call, and an export may be called from sever
 import ctypes
 import inspect
 import json
+import operator
 import os
 import pathlib
 
@@ -27,6 +31,19 @@ _C = {
     'u8': ctypes.c_uint8, 'u16': ctypes.c_uint16, 'u32': ctypes.c_uint32, 'u64': ctypes.c_uint64,
     'f32': ctypes.c_float, 'f64': ctypes.c_double, 'ptr': ctypes.c_void_p, 'void': None,
 }
+
+
+# The range of each integer C type: ctypes itself truncates a value that does not fit.
+_RANGE = {c: (-(1 << (b - 1)), (1 << (b - 1)) - 1) for c, b in (('i8', 8), ('i16', 16), ('i32', 32), ('i64', 64))}
+_RANGE.update({c: (0, (1 << b) - 1) for c, b in (('u8', 8), ('u16', 16), ('u32', 32), ('u64', 64))})
+
+
+def _integer(name, kind, value):
+    n = operator.index(value)
+    low, high = _RANGE[kind]
+    if not low <= n <= high:
+        raise OverflowError(f'{name}: {n} does not fit {kind} ({low} to {high})')
+    return n
 
 
 def _as_bytes(value):
@@ -55,14 +72,21 @@ def _bind(library, export):
     entry.restype = _C[export['result']['c']]
     args = export['args']
 
-    def call(*values):
-        if len(values) != len(args):
-            raise TypeError(f"{export['name']}() takes {len(args)} arguments ({len(values)} given)")
+    signature = inspect.Signature(
+        [inspect.Parameter(a['name'], inspect.Parameter.POSITIONAL_OR_KEYWORD) for a in args])
+
+    def call(*values, **keywords):
+        try:
+            bound = signature.bind(*values, **keywords)
+        except TypeError as e:
+            raise TypeError(f"{export['name']}(): {e}") from None
         words = []
-        for arg, value in zip(args, values):
+        for arg, value in zip(args, bound.args):
             if arg['kind'] == 'bytes':
                 raw = _as_bytes(value)
                 words += [raw, len(raw)]
+            elif arg['kind'] in _RANGE:
+                words.append(_integer(export['name'], arg['kind'], value))
             else:
                 words.append(value)
         return entry(*words)
@@ -70,8 +94,7 @@ def _bind(library, export):
     call.__name__ = call.__qualname__ = export['name']
     call.__doc__ = (f"Cinch `{export['cinch']}: {export['type']}`, "
                     f"C symbol `{export['symbol']}`.")
-    call.__signature__ = inspect.Signature(
-        [inspect.Parameter(a['name'], inspect.Parameter.POSITIONAL_ONLY) for a in args])
+    call.__signature__ = signature
     return call
 
 
