@@ -64,5 +64,6 @@ choose (`project/Cargo.toml`).
 
 ## Where it lives
 
-`origin` is `https://github.com/pehr-net/cinch-bindings.git`, a private copy on our own
-Forgejo that is the backup. Nothing is public.
+`origin` is `https://github.com/pehr-net/cinch-bindings.git`, on our own Forgejo: the
+authoritative archive. It goes public on github.com/pehr-net only when Pehr says it is ready for
+feedback (2026-12-23); until then nothing of it is public.
