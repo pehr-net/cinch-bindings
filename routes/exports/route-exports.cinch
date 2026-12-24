@@ -96,6 +96,16 @@ chars p len =
         None -> -1
         Some n -> n
 
+-- | The `len` bytes at `p`, last first: a `Bytes` result, which a caller receives as a copy
+-- of a value it then owns and releases.
+reversed: RawPtr U8 -> I64 -> Bytes
+reversed p len = if lent-null p || len < 0 then bytes-new 0 else bb-finish (push-back p (nat-from-i64 len) (wrapping-sub-i64 len 1) (bb-with-capacity len))
+
+push-back: RawPtr U8 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-back p k i bb =
+  if k == 0 then bb
+    else push-back p (k - 1) (wrapping-sub-i64 i 1) (bb-push-u8 bb (lent-u8 p i))
+
 foreign export ccall "rt_next_i8" next-i8: I8 -> I8
 foreign export ccall "rt_next_i16" next-i16: I16 -> I16
 foreign export ccall "rt_next_i32" next-i32: I32 -> I32
@@ -113,3 +123,4 @@ foreign export ccall "rt_answer" answer: () -> I64
 foreign export ccall "rt_nothing" nothing: I64 -> [IO] Unit
 foreign export ccall "rt_byte_sum" byte-sum: RawPtr U8 -> I64 -> I64
 foreign export ccall "rt_chars" chars: RawPtr U8 -> I64 -> I64
+foreign export ccall "rt_reversed" reversed: RawPtr U8 -> I64 -> Bytes

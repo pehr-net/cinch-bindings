@@ -6,7 +6,18 @@
 //! Each export becomes `pub fn <name>`, named as the Cinch function with hyphens as
 //! underscores, calling the C symbol. An argument of kind `bytes` (a `RawPtr U8` and the
 //! integer after it, its length) takes `impl AsRef<[u8]>`, so a `&str`, `String`, `&[u8]` or
-//! `Vec<u8>`; a number takes its C type. Such a function is safe to call: an export reads the
+//! `Vec<u8>`; a number takes its C type. A `Bytes` result comes back as `Vec<u8>`: the function
+//! copies the contents out and releases the library's value before it returns, through the
+//! runtime entry points the manifest names under `runtime`. An export ending in a buffer the
+//! caller lends, a `RawPtr U8` named `out` and the integer `cap` after it, returns
+//! `Result<Vec<u8>, Error>`: the function lends the buffer, sized from the call's byte-string
+//! arguments and lent again at the size the export asks for when it was too small, and
+//! returns `Err(Error { code })` when the export returns a negative number. Each such export
+//! whose other arguments are one byte string followed by integers is also listed by name in
+//! `bytes_export(name)`, so a fixed harness can run a library's cases from data
+//! (cinch-bindings' project/cases/check.rs). `leak_check()` runs the library's
+//! leak check: under `CINCH_LEAK_CHECK=1` it writes the `cinch-leak:` line to stderr, and it
+//! returns false when blocks leaked. Such a function is safe to call: an export reads the
 //! memory a call lends during the call only, runs on the caller's thread and cannot unwind
 //! (cinch-bindings' project/README.md, "Library mode", the rule a caller keeps). An export with a
 //! bare pointer argument is an `unsafe fn`, the caller vouching for the pointer; one whose
@@ -54,20 +65,91 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
+/// The library's runtime entry points for reading and releasing a `Bytes` result, as the
+/// manifest names them: (len, data, drop).
+struct Runtime {
+    len: Ident,
+    data: Ident,
+    drop: Ident,
+}
+
+impl Runtime {
+    fn read(doc: &Value) -> Option<Runtime> {
+        let runtime = doc.get("runtime")?;
+        let at = |k: &str| Some(Ident::new(runtime.get(k)?.as_str()?, Span::call_site()));
+        Some(Runtime { len: at("bytes_len")?, data: at("bytes_data")?, drop: at("drop")? })
+    }
+
+    fn declarations(&self) -> Tokens {
+        let Runtime { len, data, drop } = self;
+        quote! {
+            fn #len(word: i64) -> i64;
+            fn #data(word: i64) -> i64;
+            fn #drop(word: i64);
+        }
+    }
+}
+
+/// `leak_check()`, when the manifest names the library's leak check.
+fn leak_check(doc: &Value) -> Option<(Tokens, Tokens)> {
+    let symbol = Ident::new(doc.get("runtime")?.get("leak_check")?.as_str()?, Span::call_site());
+    let declaration = quote!(fn #symbol(code: i64) -> i64;);
+    let function = quote! {
+        /// The library's leak check: under `CINCH_LEAK_CHECK=1` it writes the runtime's
+        /// `cinch-leak:` line to stderr, and it returns false when blocks leaked; otherwise it
+        /// does nothing and returns true. Call it once, when the program is done with the library.
+        pub fn leak_check() -> bool {
+            // SAFETY: the runtime's leak check reads its own counters only.
+            unsafe { #symbol(0) == 0 }
+        }
+    };
+    Some((declaration, function))
+}
+
 /// The extern declaration and the safe (or unsafe) function for one export, or None when a
 /// parameter or the result has no C type the routes pass.
-fn bind(export: &Value) -> Option<(Tokens, Tokens)> {
+fn bind(export: &Value, runtime: Option<&Runtime>) -> Option<(Tokens, Tokens, Option<Tokens>)> {
     let symbol = Ident::new(text(export, "symbol"), Span::call_site());
     let name = Ident::new_raw(text(export, "name"), Span::call_site());
     let params = export.get("params")?.as_array()?;
     let args = export.get("args")?.as_array()?;
-    let result = rust_type(export.get("result")?.get("c")?.as_str()?)?;
+    let result_c = export.get("result")?.get("c")?.as_str()?;
+    // A `Bytes` result crosses as the value's handle, a word; the function returns a copy.
+    let (wire_result, result, finish) = if result_c == "bytes" {
+        let Runtime { len, data, drop } = runtime?;
+        let finish = quote! {
+            // SAFETY: the handle is the export's owned `Bytes`, read before it is released once.
+            unsafe {
+                let out = ::core::slice::from_raw_parts(#data(word) as usize as *const u8, #len(word) as usize).to_vec();
+                #drop(word);
+                out
+            }
+        };
+        (quote!(i64), quote!(::std::vec::Vec<u8>), finish)
+    } else {
+        let ty = rust_type(result_c)?;
+        (ty.clone(), ty, quote!(word))
+    };
     let mut c_types: Vec<Tokens> = params.iter().map(|p| rust_type(p.get("c")?.as_str()?)).collect::<Option<_>>()?;
     let (mut inputs, mut prepare, mut words, mut raw) = (vec![], vec![], vec![], false);
+    let (mut lent, mut out) = (vec![], false);
+    // The shape `bytes_export` lists: one byte string, then integers, each with its type.
+    let (mut kinds, mut ints) = (vec![], vec![]);
     for arg in args {
         let at = Ident::new_raw(text(arg, "name"), Span::call_site());
         let index: Vec<usize> = arg.get("params")?.as_array()?.iter().filter_map(|i| i.as_u64().map(|i| i as usize)).collect();
+        kinds.push(text(arg, "kind").to_owned());
+        if !matches!(text(arg, "kind"), "out" | "bytes" | "ptr" | "f32" | "f64") {
+            ints.push(rust_type(text(arg, "kind"))?);
+        }
         match text(arg, "kind") {
+            "out" => {
+                let cap = c_types.get(index[1])?.clone();
+                c_types[index[0]] = quote!(*mut u8);
+                words.push(quote!(__out.as_mut_ptr()));
+                words.push(quote!(__out.len() as #cap));
+                out = true;
+            }
             "bytes" => {
                 let len = c_types.get(index[1])?.clone();
                 c_types[index[0]] = quote!(*const u8);
@@ -75,6 +157,7 @@ fn bind(export: &Value) -> Option<(Tokens, Tokens)> {
                 prepare.push(quote!(let #at: &[u8] = #at.as_ref();));
                 words.push(quote!(#at.as_ptr()));
                 words.push(quote!(#at.len() as #len));
+                lent.push(quote!(#at.len()));
             }
             kind => {
                 let ty = rust_type(kind)?;
@@ -86,7 +169,32 @@ fn bind(export: &Value) -> Option<(Tokens, Tokens)> {
     }
     let wires: Vec<Ident> = (0..c_types.len()).map(|i| Ident::new(&format!("p{i}"), Span::call_site())).collect();
     let doc = format!(" Cinch `{}: {}`, C symbol `{}`.", text(export, "cinch"), text(export, "type"), text(export, "symbol"));
-    let declaration = quote!(fn #symbol(#(#wires: #c_types),*) -> #result;);
+    let declaration = quote!(fn #symbol(#(#wires: #c_types),*) -> #wire_result;);
+    // The call and what the function makes of its word. With `out`, the export returns the
+    // room its result needs when the buffer is too small, and the call is made again.
+    let (result, body) = if out {
+        let body = quote! {
+            let mut __cap: usize = 4 * (0 #(+ #lent)*) + 256;
+            loop {
+                let mut __out = ::std::vec![0u8; __cap];
+                let word = unsafe { #symbol(#(#words),*) };
+                if word < 0 {
+                    return Err(Error { code: -word });
+                }
+                if word as usize <= __out.len() {
+                    __out.truncate(word as usize);
+                    return Ok(__out);
+                }
+                __cap = word as usize;
+            }
+        };
+        (quote!(::core::result::Result<::std::vec::Vec<u8>, Error>), body)
+    } else {
+        (result, quote! {
+            let word = unsafe { #symbol(#(#words),*) };
+            #finish
+        })
+    };
     let function = if raw {
         quote! {
             #[doc = #doc]
@@ -95,7 +203,7 @@ fn bind(export: &Value) -> Option<(Tokens, Tokens)> {
             /// Each pointer argument must be valid as the Cinch function reads it.
             pub unsafe fn #name(#(#inputs),*) -> #result {
                 #(#prepare)*
-                unsafe { #symbol(#(#words),*) }
+                #body
             }
         }
     } else {
@@ -104,12 +212,22 @@ fn bind(export: &Value) -> Option<(Tokens, Tokens)> {
             pub fn #name(#(#inputs),*) -> #result {
                 #(#prepare)*
                 // SAFETY: the export reads lent memory during the call only, and every
-                // pointer it receives is a live slice's.
-                unsafe { #symbol(#(#words),*) }
+                // pointer it receives is a live slice's or the buffer made here.
+                #body
             }
         }
     };
-    Some((declaration, function))
+    let shape: Vec<&str> = kinds.iter().filter(|k| *k != "out").map(String::as_str).collect();
+    let listed = out && !raw && shape.first() == Some(&"bytes") && shape.len() == ints.len() + 1;
+    let arm = listed.then(|| {
+        let key = text(export, "name");
+        let count = ints.len();
+        let at: Vec<usize> = (0..count).collect();
+        quote! {
+            #key => Some((#count, |input: &[u8], ints: &[i64]| #name(input, #(ints[#at] as #ints),*))),
+        }
+    });
+    Some((declaration, function, arm))
 }
 
 #[proc_macro]
@@ -124,12 +242,54 @@ pub fn library(_input: TokenStream) -> TokenStream {
     if doc.get("schema").and_then(Value::as_i64) != Some(1) {
         return error(format!("{path}: not a schema 1 exports manifest"));
     }
-    let (mut declarations, mut functions) = (vec![], vec![]);
+    let runtime = Runtime::read(&doc);
+    let (mut declarations, mut functions, mut arms) = (vec![], vec![], vec![]);
+    let lends_out = doc.get("exports").and_then(Value::as_array).into_iter().flatten().any(|e| {
+        e.get("args").and_then(Value::as_array).into_iter().flatten().any(|a| text(a, "kind") == "out")
+    });
+    if lends_out {
+        functions.push(quote! {
+            /// An export refused its arguments: `code` is the number it returned, negated,
+            /// which the library's documentation explains.
+            #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+            pub struct Error {
+                pub code: i64,
+            }
+
+            impl ::core::fmt::Display for Error {
+                fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+                    write!(f, "refused, code {}", self.code)
+                }
+            }
+
+            impl ::std::error::Error for Error {}
+        });
+    }
+    declarations.extend(runtime.as_ref().map(Runtime::declarations));
+    if let Some((declaration, function)) = leak_check(&doc) {
+        declarations.push(declaration);
+        functions.push(function);
+    }
     for export in doc.get("exports").and_then(Value::as_array).into_iter().flatten() {
-        if let Some((declaration, function)) = bind(export) {
+        if let Some((declaration, function, arm)) = bind(export, runtime.as_ref()) {
             declarations.push(declaration);
             functions.push(function);
+            arms.extend(arm);
         }
+    }
+    if lends_out {
+        functions.push(quote! {
+            /// The export of this name that takes one byte string and then integers and returns
+            /// bytes, with the number of integers it takes; it is called with the integers as a
+            /// slice of that length. For a harness that runs a library's cases from data.
+            #[allow(clippy::type_complexity)]
+            pub fn bytes_export(name: &str) -> Option<(usize, fn(&[u8], &[i64]) -> ::core::result::Result<::std::vec::Vec<u8>, Error>)> {
+                match name {
+                    #(#arms)*
+                    _ => None,
+                }
+            }
+        });
     }
     quote! {
         // The manifest, so the crate recompiles when it changes.

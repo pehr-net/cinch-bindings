@@ -504,6 +504,12 @@ fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, l
     // shared library's link: localizing first is what lets it link at all.
     let merged = lib_dir.join(format!("{name}.o"));
     let mut argv = vec!["ld.lld".to_owned(), "-r".into()];
+    // The runtime entry points a caller uses after a call (a `Bytes` result read and released,
+    // the leak check), linked in whether or not the library's own code calls them.
+    let runtime_symbols = exports::runtime_symbols(stem, exports);
+    for (_, runtime, _) in &runtime_symbols {
+        argv.extend(["-u".into(), (*runtime).to_owned()]);
+    }
     if let Some(level) = lto {
         // Bitcode compiled from IR carries no PIC level, and lld -r otherwise takes the
         // relocation model from it, so ThinLTO is told the model outright.
@@ -515,9 +521,17 @@ fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, l
     argv.extend([s(runtime), "-o".into(), s(&merged)]);
     run(&argv, "merge the library's objects")?;
     let keep = lib_dir.join("exports.txt");
-    let symbols: Vec<&str> = exports.iter().map(|e| e.symbol.as_str()).collect();
+    let mut symbols: Vec<&str> = exports.iter().map(|e| e.symbol.as_str()).collect();
+    let mut objcopy = vec!["llvm-objcopy".to_owned()];
+    // Renamed in the one relocatable object, so the runtime's own calls follow the new name.
+    // The keep list holds both spellings: it is matched whether objcopy renames first or not.
+    for (_, runtime, library) in &runtime_symbols {
+        objcopy.push(format!("--redefine-sym={runtime}={library}"));
+        symbols.extend([*runtime, library.as_str()]);
+    }
     fs::write(&keep, symbols.join("\n") + "\n").map_err(|e| format!("write {}: {e}", keep.display()))?;
-    run(&["llvm-objcopy".into(), format!("--keep-global-symbols={}", s(&keep)), s(&merged)], "localize the library's symbols")?;
+    objcopy.extend([format!("--keep-global-symbols={}", s(&keep)), s(&merged)]);
+    run(&objcopy, "localize the library's symbols")?;
     let mut built = vec![];
     for kind in &a.libs {
         built.push(match kind {

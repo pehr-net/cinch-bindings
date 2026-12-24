@@ -30,6 +30,10 @@ fn main() {
     put("byte_sum(\"\")", route_exports::byte_sum("").to_string(), "0");
     put("chars(\"h\u{e9}llo\")", route_exports::chars("h\u{e9}llo").to_string(), "5");
     put("chars(b\"\\xff\")", route_exports::chars([0xffu8]).to_string(), "-1");
+    put("reversed(\"abc\")", format!("{:?}", route_exports::reversed("abc")), "[99, 98, 97]");
+    put("reversed(\"\")", format!("{:?}", route_exports::reversed("")), "[]");
+    let big: Vec<u8> = (0..400).flat_map(|_| 0..=255u8).collect();
+    put("reversed(100000 bytes)", (0..50).map(|_| route_exports::reversed(&big).len()).sum::<usize>().to_string(), "5120000");
     let mut wrong = false;
     for (name, got, want) in &lines {
         println!("{name} {got}");
@@ -38,5 +42,7 @@ fn main() {
             wrong = true;
         }
     }
+    // Under CINCH_LEAK_CHECK=1 this writes the runtime's `cinch-leak:` line.
+    wrong |= !route_exports::leak_check();
     std::process::exit(i32::from(wrong));
 }

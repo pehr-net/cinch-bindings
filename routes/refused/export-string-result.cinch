@@ -1,0 +1,13 @@
+-- | An export's result that crosses no boundary: a `String` is a constructor around private
+-- bytes, so an export returns `string-to-bytes` of it, a `Bytes`, which crosses as a handle
+-- the caller owns. `infra/stage3.py routes` builds this file and passes when Stage 3 refuses it.
+--
+-- expect: String has no C representation at the foreign boundary
+
+import data/core
+import data/string
+
+greeting: () -> String
+greeting _ = "hello"
+
+foreign export ccall "rt_greeting" greeting: () -> String

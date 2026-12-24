@@ -64,6 +64,10 @@ put('byte_sum("")', str(rx.byte_sum('')), '0')
 put('chars("h\u00e9llo")', str(rx.chars('h\u00e9llo')), '5')
 put('chars(b"\\xff")', str(rx.chars(b'\xff')), '-1')
 
+put('reversed("abc")', str(list(rx.reversed('abc'))), '[99, 98, 97]')
+put('reversed("")', str(list(rx.reversed(''))), '[]')
+put('reversed(100000 bytes)', str(sum(len(rx.reversed(bytes(range(256)) * 400)) for _ in range(50))), '5120000')
+
 # Python only: keywords by the Cinch parameter names, a path, a bytearray, a float where an
 # integer is declared, and arguments refused before the call.
 put('py mix(a=1, b=2.5, c=4)', fmt(rx.mix(a=1, b=2.5, c=4)), '11')
@@ -79,4 +83,5 @@ refused('mix(1, 2.5)', lambda: rx.mix(1, 2.5), TypeError)
 refused('mix(1, 2.5, 4, d=0)', lambda: rx.mix(1, 2.5, 4, d=0), TypeError)
 refused('chars("\\udcff")', lambda: rx.chars('\udcff'), UnicodeEncodeError)
 put('py help(mix)', rx.mix.__doc__, 'Cinch `mix: I32 -> F64 -> U8 -> F64`, C symbol `rt_mix`.')
+put('py reversed type', type(rx.reversed('ab')).__name__, 'bytes')
 sys.exit(1 if wrong else 0)
