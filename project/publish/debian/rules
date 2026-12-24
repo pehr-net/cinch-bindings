@@ -1,0 +1,37 @@
+#!/usr/bin/make -f
+# The debian/rules of every Cinch library, the same file for each: debian/cinch.mk, written
+# beside it from package.toml by publish.py's debian kind, names the entry and the packages.
+# The Cinch compiler is not a Debian package yet, so the build takes it from the environment:
+# CINCH_PROJECT (the cinch-project driver) and CINCH_STAGE (its Stage 3 directory), with
+# CINCH_SHARED_CACHE where the driver keeps its cache. Once the compiler is packaged it
+# becomes a Build-Depends and these defaults name its installed paths.
+include /usr/share/dpkg/architecture.mk
+include debian/cinch.mk
+
+%:
+	dh $@
+
+# cinch-project builds the libraries and lays them out as an install prefix (publish.py's
+# prefix kind), under the multiarch directory; the packages take their files from debian/tmp.
+override_dh_auto_build:
+	@test -n "$(CINCH_PROJECT)" -a -n "$(CINCH_STAGE)" || { echo "debian/rules: set CINCH_PROJECT and CINCH_STAGE to the Cinch compiler" >&2; exit 1; }
+	$(CINCH_PROJECT) --stage $(CINCH_STAGE) --root . --out debian/cinch-out --opt 2 \
+	  --make-prefix debian/cinch-prefix --prefix-libdir lib/$(DEB_HOST_MULTIARCH) $(CINCH_ENTRY)
+
+override_dh_auto_install:
+	mkdir -p debian/tmp/usr
+	cp -a debian/cinch-prefix/. debian/tmp/usr/
+
+override_dh_auto_configure override_dh_auto_test:
+
+override_dh_auto_clean:
+	rm -rf debian/cinch-out debian/cinch-prefix
+
+# The -dev package's documentation is the library package's.
+override_dh_installdocs:
+	dh_installdocs --link-doc=$(CINCH_LIB_PACKAGE)
+
+# publish.py has stripped the library to what a load reads; there is no debug information left
+# for a -dbgsym package.
+override_dh_strip:
+	dh_strip --no-automatic-dbgsym
