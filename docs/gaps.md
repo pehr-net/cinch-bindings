@@ -18,21 +18,17 @@ runtime-ir with "polymorphic or aggregate let needs runtime lowering"; adding on
 call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7e8c62,
 2026-12-23). That evidence belongs with friction 48.
 
-## g1. A port finds the route's sources only through a symlink
+## g1. A port finds the route's sources only through a symlink (closed)
 
 - **Needed:** a port's `routes/crates/Cargo.toml` roots the bridge at
-  `../../project/route/bridge.rs` and depends on `../../project/route` (features `python`)
-  and `../../project/route/macros`, as this repository's own `routes/crates` does.
-- **What happens:** those paths resolve only inside this repository's tree. A port's tree
-  has no `project/`.
-- **Workaround in use:** each port's `infra/run.py` links the driver's source directory into
-  the shipped tree before a routes build, `ln -sfn /var/lib/cinch-arrow/work/tree/project
-  project` (the port's `conf.ROUTE_PROJECT`).
-- **Smallest change:** cinch-project supplies the route's path, so a port's manifest names
-  none. It takes `--route-dir DIR`, defaulting to the `route/` beside its own sources, and
-  builds the bridge from there. A port's manifest then lists only its own crates. An
-  environment variable alone does not suffice, because a cargo manifest cannot read one in a
-  path: the driver would still have to write the path in.
+  `../../project/route/bridge.rs` and depends on `../../project/route` and
+  `../../project/route/macros`, which resolve only where the tree holds `project/`.
+- **Closed by** the porting kit's source overlay: a port's `port.json` names
+  `"sources": {"cinch-bindings": {"ship": ["project"]}}`, and the kit lays cinch-bindings'
+  `project/` at the root of the shipped tree, so those paths resolve with nothing linked.
+  cinch-arrow, cinch-flatbuffers, cinch-protobuf, cinch-parquet and cinch-slh-dsa build their
+  routes so. A port that still links `project` by hand moves to the overlay and deletes the
+  link.
 
 ## g4. The `pypi` route cannot read a module attribute without calling it
 
