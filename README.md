@@ -8,16 +8,15 @@ routes, and its program is `cinch-project`, a driver on Stage 3, Cinch's self-ho
 **An independent work, owned by Pehr Anderson, in deference to the upstream authors.** It is
 not affiliated with or endorsed by the Cinch project. Cinch is its authors'; the compiler
 changes these routes need are kept in the
-[Cinch Patch Series](https://github.com/pehr-net/cinch-patch-series),
-offered to them only when Pehr decides.
+[Cinch Patch Series](https://github.com/pehr-net/cinch-patch-series), offered to them only
+when Pehr decides.
 
 ## Part of the Cinch projects
 
 This is one of our three Cinch projects: the Cinch Ports, the Cinch Bindings and the Cinch Patch
 Series. Each has a page on the fork's
 [`pehr/projects` branch](https://github.com/pehr-net/cinch/tree/pehr/projects), their public
-face; the private runner's README
-holds the table of all three.
+face, with the table of all three.
 
 ## What it holds
 
@@ -33,27 +32,25 @@ holds the table of all three.
 
 **Its checks run on a port.** The routes and benches use cinch-arrow as their sample library
 (`cinch-arrow.cinch`, its `Cargo.toml` and `package.toml`) and its `competitors/` crate as the
-Rust they call, so a build lays this repository's files over the port's
-(the private runner's notes). A path held by both is refused.
+Rust they call, so a build lays this repository's files over the port's; a path held by both
+is refused.
 
 ## Running it
 
-Cinch runs only on the VMs the private runner builds, never on the workstation. From
-the private runner's checkout, with this repository, cinch-arrow and cinch-patch-series beside it:
+The maintainers run the checks with a private runner on their own build machines, against a
+Stage 3 built with the Cinch Patch Series applied; nothing here runs on a workstation. The
+runner's steps, each a check a contributor can repeat with Stage 3 and `cinch-project`:
 
-```bash
-python3 infra/stage3.py build --patched --stack girdwood     # this lane's patched Stage 3, once
-python3 infra/stage3.py routes --patched --stack girdwood    # calls, default, types, refused, exports
-python3 infra/stage3.py embed --patched --stack girdwood     # Rust and Python call cinch-arrow
-python3 infra/stage3.py package --patched --stack girdwood   # the wheel and the crate, installed and called
-python3 infra/stage3.py describe --check --stack girdwood    # the sample pages, then routes/describe built from them
-python3 infra/stage3.py describe crates:NAME@V pypi:NAME@V   # a package's page, into scratch/describe/
-python3 infra/stage3.py program ENTRY --route imports --run  # any program, through the driver
-python3 infra/lock.py --crate routes/crates                  # after changing a manifest here
-```
-
-`--stage3-lane main` builds with the main checkout's patched Stage 3, read only, so a workspace
-that changes no patch needs no Stage 3 build of its own.
+| Step | What it checks |
+| --- | --- |
+| `build --patched` | Stage 3 at the pin, with the Patch Series applied, once per lane |
+| `routes` | `routes/`: calls, default, types, refused and exports, each printing what it checked |
+| `embed` | Rust and Python calling cinch-arrow through the `rust` and `python` routes |
+| `package` | the wheel and the crate, installed and called with no Cinch compiler present |
+| `describe --check` | the sample pages, then `routes/describe` built from them |
+| `describe crates:NAME@V pypi:NAME@V` | a package's page of declarations |
+| `program ENTRY --route imports --run` | any program, built through the driver and run |
+| `lock --crate routes/crates` | the crates manifest's lock, after it changes |
 
 ## Licence
 
@@ -64,6 +61,5 @@ choose (`project/Cargo.toml`).
 
 ## Where it lives
 
-`origin` is `https://github.com/pehr-net/cinch-bindings.git`, on our own Forgejo: the
-authoritative archive. It goes public on github.com/pehr-net only when Pehr says it is ready for
-feedback (2026-12-23); until then nothing of it is public.
+[github.com/pehr-net/cinch-bindings](https://github.com/pehr-net/cinch-bindings) carries its
+main branch; the maintainers keep the working archive on their own git server.

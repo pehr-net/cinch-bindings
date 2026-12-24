@@ -1,6 +1,6 @@
 # Cinch across languages: the routes
 
-The Cinch Bindings project, one of our three Cinch projects (the fork's `pehr/projects` branch has the table).
+The Cinch Bindings project, one of three Cinch projects (the README, "Part of the Cinch projects").
 
 Cinch advances as a language only if what it builds can be called conveniently from Python and
 from Rust, and if it can itself call libraries from PyPI and from crates.io (Pehr, 2026-12-22).
@@ -24,7 +24,7 @@ one process, so a route is measured as it is built.
 **The compiler and the driver read the program's own declarations and produce the artifact when
 they run**: its `foreign export`s become a library, an importable module or a crate a build
 script links; its `foreign import`s are satisfied from the named crate or package. Nothing writes
-source code for a person to own (the maintainers' "configure; never generate code"): no bindgen or
+source code for a person to own (the rule is "configure; never generate code"): no bindgen or
 cbindgen output, no `.pyi` or wrapper module emitted to be committed.
 
 This is Pehr's preference, tried first knowing it may not hold. A route that cannot make

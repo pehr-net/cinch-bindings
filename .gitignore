@@ -11,7 +11,7 @@ build/
 .*.sw?
 *~
 
-# This checkout's run leavings; only the README and the cache tag are tracked (pul scratch).
+# This checkout's run leavings; only the README and the cache tag are tracked.
 scratch/*
 !scratch/README.md
 !scratch/CACHEDIR.TAG

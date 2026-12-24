@@ -451,7 +451,7 @@ above. A parameter or result whose type the routes do not carry yet is marked in
 [docs/route-types.md](../docs/route-types.md)). Each page is `OUT/<registry>-<name>-<version>.md`,
 with the same description as data beside it (`.json`); both are rebuilt by each run and never
 kept as code, so a declaration stays the program's to write and the page only shows how
-(the maintainers' "configure; never generate code"). docs/cinch-bindings/beyond-c.md on the fork's
+(the rule "configure; never generate code"). docs/cinch-bindings/beyond-c.md on the fork's
 `pehr/projects` branch is the aim this is the first step of.
 
 `describe` is `cinch-describe` (`describe/`), a crate of its own because it needs no Cinch
