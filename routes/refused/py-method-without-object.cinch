@@ -4,9 +4,9 @@
 --
 -- expect: one of which is the object whose method is called
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, held-none, release)
 
 foreign import ccall "py:.split(sep=)" split: Held -> [IO] Held
 

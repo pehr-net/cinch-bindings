@@ -13,18 +13,18 @@
 --
 -- Exit status: 0 every answer right; otherwise the number of the first check that failed.
 
-import arrow/array
+import arrow/array (Batch, Table, TInt, arr-from-ints, field)
 import arrow/buf (i64-text)
-import arrow/ipc
-import data/bytes
-import data/bool
-import data/core
-import data/list
-import data/machine
-import data/nat
-import data/option
-import data/string
-import route/held
+import arrow/ipc (ipc-write)
+import data/bytes as bytes
+import data/bool as bool
+import data/core as core
+import data/list as list
+import data/machine as machine
+import data/nat as nat
+import data/option as option
+import data/string as string
+import route/held (Given, Held, give, held-ok, held-text, release, route-error, with-bytes, with-text)
 
 -- crates: memchr, regex, the standard library, and competitors/ (ours).
 foreign import ccall "memchr::memmem::find" find: Held -> Held -> [IO] I64
@@ -55,7 +55,7 @@ foreign import ccall "cmp_now_ns" shim-now: [IO] I64
 foreign import ccall "cinch_clock_monotonic_ns" now-ns: [IO] I64
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 -- | `k` calls of `f`.
 spin: Nat -> (Unit -> [IO] I64) -> [IO] I64
@@ -70,7 +70,7 @@ timed-calls name n f = do
   t0 <- now-ns
   _ <- spin n f
   t1 <- now-ns
-  say (string-concat "calls " (string-concat name (string-concat " " (string-concat (nat-to-string n) (string-concat " " (i64-text (wrapping-sub-i64 t1 t0)))))))
+  say (string/concat "calls " (string/concat name (string/concat " " (string/concat (nat-to-string n) (string/concat " " (i64-text (wrapping-sub-i64 t1 t0)))))))
 
 -- | A table of two batches, written by cinch-arrow.
 sample-ipc: Unit -> Bytes
@@ -124,7 +124,7 @@ checks = do
   bad <- with-text "(" (\p -> regex-new p)
   bad-ok <- held-ok bad
   why <- route-error
-  crc <- with-bytes (string-to-bytes "hello") (\b -> crc32 b)
+  crc <- with-bytes (string/to-bytes "hello") (\b -> crc32 b)
   joined <- with-text "a" (\a -> with-text "b" (\b -> path-join a b))
   joined-text <- held-text joined
   _ <- release joined
@@ -133,14 +133,14 @@ checks = do
   arange <- np-arange 10
   total <- py-sum arange
   _ <- release arange
-  say (string-concat "memmem::find " (i64-text at))
-  say (string-concat "memchr " (i64-text l))
-  say (string-concat "regex is_match " (string-concat (i64-text digits) (string-concat ", shortest_match " (i64-text shortest))))
-  say (string-concat "regex::Regex::new(\"(\") fails: " (option-or why "(no error)"))
-  say (string-concat "zlib.crc32 " (i64-text crc))
-  say (string-concat "os.path.join " (option-or joined-text "(none)"))
-  say (string-concat "numpy.arange(10).sum() " (i64-text total))
-  say (string-concat "cinch-arrow's file: arrow-rs reads batches " (string-concat (i64-text batches) (string-concat ", pyarrow reads rows " (i64-text rows))))
+  say (string/concat "memmem::find " (i64-text at))
+  say (string/concat "memchr " (i64-text l))
+  say (string/concat "regex is_match " (string/concat (i64-text digits) (string/concat ", shortest_match " (i64-text shortest))))
+  say (string/concat "regex::Regex::new(\"(\") fails: " (option-or why "(no error)"))
+  say (string/concat "zlib.crc32 " (i64-text crc))
+  say (string/concat "os.path.join " (option-or joined-text "(none)"))
+  say (string/concat "numpy.arange(10).sum() " (i64-text total))
+  say (string/concat "cinch-arrow's file: arrow-rs reads batches " (string/concat (i64-text batches) (string/concat ", pyarrow reads rows " (i64-text rows))))
   if not ok then 10
     else if bad-ok then 11
     else first-failure [check 1 7 at, check 2 2 l, check 3 1 digits, check 4 5 shortest, check 5 907060870 crc, check 6 45 total, check 8 2 batches, check 9 6 rows,

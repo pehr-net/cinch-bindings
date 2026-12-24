@@ -6,12 +6,12 @@
 --
 -- Exit status: 0 every answer right; otherwise the number of the first check that failed.
 
-import data/bool
-import data/core
-import data/machine
-import data/option
-import data/string
-import route/held
+import data/bool as bool
+import data/core as core
+import data/machine as machine
+import data/option as option
+import data/string as string
+import route/held (Held, held-text, release, with-text)
 
 foreign import ccall "str::len" text-len: Held -> [IO] I64
 foreign import ccall "std::path::Path::is_absolute" is-absolute: Held -> [IO] I64

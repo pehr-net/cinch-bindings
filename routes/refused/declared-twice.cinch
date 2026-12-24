@@ -4,9 +4,9 @@
 --
 -- expect: the route import "py:len" is declared twice with different types
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, held-none, release)
 
 foreign import ccall "py:len" len-a: Held -> [IO] I64
 foreign import ccall "py:len" len-b: Held -> [IO] Held

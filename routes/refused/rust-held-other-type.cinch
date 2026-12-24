@@ -4,9 +4,9 @@
 --
 -- expect-run: an argument holds alloc::string::String, not alloc::vec::Vec<i64>
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, with-text)
 
 foreign import ccall "str::to_uppercase" upper: Held -> [IO] Held
 foreign import ccall "std::vec::Vec::<i64>::len" vec-len: Held -> [IO] I64

@@ -4,9 +4,9 @@
 --
 -- expect: `**` is not last in its list
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, held-none, release)
 
 foreign import ccall "py:json.dumps(**, indent=)" dumps: Held -> Held -> I64 -> [IO] Held
 

@@ -7,9 +7,9 @@
 --
 -- expect: a `Held` cannot be lent as `&mut [u8]`
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, release-buffer, zeroes)
 
 foreign import ccall "<[u8]>::fill" fill: Held -> U8 -> [IO] Unit
 

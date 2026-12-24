@@ -4,9 +4,9 @@
 --
 -- expect: the parameter Bool is not one the route converts
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, release)
 
 foreign import ccall "py:bool" to-bool: Bool -> [IO] Held
 

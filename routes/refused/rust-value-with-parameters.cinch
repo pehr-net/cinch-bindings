@@ -6,9 +6,9 @@
 --
 -- expect: a value takes no parameters
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held as held
 
 foreign import ccall "=i64::MAX" i64-max: I64 -> [IO] I64
 

@@ -6,9 +6,9 @@
 --
 -- expect: AsRef<[u8]>
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Buffer, release-buffer)
 
 foreign import ccall "i64::abs" abs-buffer: I64 -> [IO] Buffer
 

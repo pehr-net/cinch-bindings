@@ -4,9 +4,9 @@
 --
 -- expect-run: cinch-route: str::len: an argument holds nothing
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, held-none)
 
 foreign import ccall "str::len" text-len: Held -> [IO] I64
 

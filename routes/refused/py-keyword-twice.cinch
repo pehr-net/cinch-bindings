@@ -4,9 +4,9 @@
 --
 -- expect: its list names "indent=" twice
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, held-none, release)
 
 foreign import ccall "py:json.dumps(indent=,indent=)" dumps: Held -> I64 -> I64 -> [IO] Held
 

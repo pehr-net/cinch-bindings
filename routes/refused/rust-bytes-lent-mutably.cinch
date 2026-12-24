@@ -7,15 +7,15 @@
 --
 -- expect: type mismatch: expected Buffer, found Held
 
-import data/bytes
-import data/core
-import data/machine
-import data/string
-import route/held
+import data/bytes as bytes
+import data/core as core
+import data/machine as machine
+import data/string as string
+import route/held (Buffer, with-bytes)
 
 foreign import ccall "<[u8]>::fill" fill: Buffer -> U8 -> [IO] Unit
 
 main: [IO] Int
 main = do
-  _ <- with-bytes (string-to-bytes "abc") (\v -> fill v 7)
+  _ <- with-bytes (string/to-bytes "abc") (\v -> fill v 7)
   0

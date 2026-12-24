@@ -4,9 +4,9 @@
 --
 -- expect-run: one Held was lent twice to a call, once mutably
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held)
 
 foreign import ccall "std::vec::Vec::<i64>::new" vec-new: [IO] Held
 foreign import ccall "std::vec::Vec::<i64>::append" vec-append: Held -> Held -> [IO] Unit

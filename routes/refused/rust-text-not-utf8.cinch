@@ -4,14 +4,14 @@
 --
 -- expect-run: cinch-route: str::len: a text argument is not UTF-8
 
-import data/bytes
-import data/core
-import data/machine
-import route/held
+import data/bytes as bytes
+import data/core as core
+import data/machine as machine
+import route/held (Held, with-bytes)
 
 foreign import ccall "str::len" text-len: Held -> [IO] I64
 
 main: [IO] Int
 main = do
-  _ <- with-bytes (bytes-from-u8s [255]) (\b -> text-len b)
+  _ <- with-bytes (bytes/from-u8s [255]) (\b -> text-len b)
   0

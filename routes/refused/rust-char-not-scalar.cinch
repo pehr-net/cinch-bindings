@@ -4,9 +4,9 @@
 --
 -- expect-run: cinch-route: char::len_utf8: argument 55296 is not a Unicode scalar value
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held as held
 
 foreign import ccall "char::len_utf8" char-len: I64 -> [IO] I64
 

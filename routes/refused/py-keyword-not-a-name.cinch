@@ -4,9 +4,9 @@
 --
 -- expect: "1x=" in its list is not `name=`, `*` or `**`
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, held-none, release)
 
 foreign import ccall "py:json.dumps(1x=)" dumps: Held -> I64 -> [IO] Held
 

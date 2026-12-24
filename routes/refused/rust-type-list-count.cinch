@@ -4,9 +4,9 @@
 --
 -- expect: names 2 Rust parameter types and declares 1 parameters
 
-import data/core
-import data/machine
-import route/held
+import data/core as core
+import data/machine as machine
+import route/held (Held, with-text)
 
 foreign import ccall "str::len(&str, _)" text-len: Held -> [IO] I64
 
