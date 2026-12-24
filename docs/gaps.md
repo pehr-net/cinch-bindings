@@ -81,7 +81,7 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
   build (refused `rust-mut-slice-declared-held`). cinch-ml-dsa can call `digest_xof` by path;
   cinch-compression lends a `Buffer` to its zlib-rs functions (g9).
 
-## g7. A typed array result cannot be read as bytes
+## g7. A typed array result cannot be read as bytes (closed)
 
 - **Needed:** `ml_dsa::VerifyingKey::<MlDsa44>::encode(&self) -> EncodedVerifyingKey<MlDsa44>`,
   a `hybrid_array::Array<u8, N>`, read as the encoded public key.
@@ -89,8 +89,10 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
   and the like, so the bytes cannot be had.
 - **Workaround in use:** `verifying_key_bytes_44` and its 65 and 87 twins in cinch-ml-dsa's
   `competitors/`, `vk.encode().to_vec()`.
-- **Smallest change:** `held-bytes` accepting anything `AsRef<[u8]>`, which `Array<u8, N>` and
-  `[u8; N]` are.
+- **Closed by** a result declared `Buffer`: anything `AsRef<[u8]>` is copied into one, as
+  `.to_vec()` copies it, so `VerifyingKey::<MlDsa44>::encode` is called by path, declared
+  `Held -> [IO] Buffer`, and read with `buffer-bytes` (docs/route-types.md, "Buffers, lent
+  mutably").
 
 ## g8. A Rust enum variant as a value (closed)
 

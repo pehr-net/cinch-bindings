@@ -42,7 +42,8 @@
 //!   `Held` is left empty. A view given becomes an owned `String`, `Vec<u8>` or `PathBuf`.
 //! - **`Buffer`** is bytes the bridge owns, lent mutably ([`LendMut`]) as `&mut [u8]` or
 //!   `&mut Vec<u8>`, the call's writes kept for the program to read (`buffer-bytes`). It is
-//!   made by `zeroes` or returned by a Rust call declared to give one, never from Cinch's own
+//!   made by `zeroes` or returned by a Rust call declared to give one (a `Vec<u8>` as it is,
+//!   any other `AsRef<[u8]>` copied, [`spec::BufferSpec`]), never from Cinch's own
 //!   bytes: Cinch's bytes are immutable, so no call writes them, and a `Held` (a view among
 //!   them) is a different Cinch type, refused where a `Buffer` is declared. Rust route only.
 //!
@@ -524,6 +525,36 @@ pub mod spec {
         }
     }
 
+    /// A result declared `Buffer`: a `Vec<u8>` held as it is, anything else read as bytes
+    /// (`AsRef<[u8]>`: an array, `[u8; N]`, a `String`) copied into one; `Err` and `None` an
+    /// empty `Buffer`, the `Err` kept.
+    pub trait BufferSpec {
+        fn buffer(&self) -> Held;
+    }
+    pub trait BufferPlain {
+        fn buffer(&self) -> Held;
+    }
+    impl BufferSpec for Ret<Vec<u8>> {
+        fn buffer(&self) -> Held {
+            hold(self.get())
+        }
+    }
+    impl<V: AsRef<[u8]>, E: Display> BufferSpec for Ret<Result<V, E>> {
+        fn buffer(&self) -> Held {
+            self.get().map_or_else(|e| { set_error(e); empty() }, |v| hold(v.as_ref().to_vec()))
+        }
+    }
+    impl<V: AsRef<[u8]>> BufferSpec for Ret<Option<V>> {
+        fn buffer(&self) -> Held {
+            self.get().map_or_else(empty, |v| hold(v.as_ref().to_vec()))
+        }
+    }
+    impl<T: AsRef<[u8]>> BufferPlain for &Ret<T> {
+        fn buffer(&self) -> Held {
+            hold(self.get().as_ref().to_vec())
+        }
+    }
+
     impl<T, E: Display> UnitSpec for Ret<Result<T, E>> {
         fn unit(&self) {
             if let Err(e) = self.get() {
@@ -580,7 +611,10 @@ macro_rules! rust_ret {
         (&$crate::spec::Ret::new($r)).held()
     }};
     (Given, $r:ident) => { $crate::rust_ret!(Held, $r) };
-    (Buffer, $r:ident) => { $crate::rust_ret!(Held, $r) };
+    (Buffer, $r:ident) => {{
+        use $crate::spec::{BufferPlain as _, BufferSpec as _};
+        (&$crate::spec::Ret::new($r)).buffer()
+    }};
     ($t:ident, $r:ident) => { $crate::IntoC::<$crate::c_type!($t)>::into_c($r) };
 }
 

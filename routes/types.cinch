@@ -64,6 +64,8 @@ foreign import ccall "<[u8]>::copy_from_slice" copy-into: Buffer -> Held -> [IO]
 foreign import ccall "<[u8]>::fill" fill: Buffer -> U8 -> [IO] Unit
 foreign import ccall "std::vec::Vec::<u8>::new" bytes-vec-new: [IO] Buffer
 foreign import ccall "std::vec::Vec::<u8>::push" bytes-push: Buffer -> U8 -> [IO] Unit
+foreign import ccall "u32::to_le_bytes" le-bytes: U32 -> [IO] Buffer
+foreign import ccall "std::string::String::from_utf8~buffer" utf8-buffer: Given -> [IO] Buffer
 
 -- Rust to Cinch: values, a constant and a unit enum variant read by `=PATH`.
 foreign import ccall "=i64::MAX" i64-max: [IO] I64
@@ -179,6 +181,12 @@ bytes-of h = do
   b <- held-bytes h
   _ <- release h
   b
+
+-- | `f` of `h` given away, for a call giving a `Buffer`.
+give-to-buffer: (Given -> [IO] Buffer) -> Held -> [IO] Buffer
+give-to-buffer f h = do
+  g <- give h
+  f g
 
 -- | `f` of `h` given away: a `Given` argument is made by `give` before the call.
 give-to: (Given -> [IO] Held) -> Held -> [IO] Held
@@ -582,7 +590,19 @@ rust-buffer = do
   _ <- release-buffer e
   e2 <- is-true "zeroes of a negative length holds nothing" (e1 == None)
   e3 <- is-error "its error kept" "negative length"
-  total [a1, c1, d1, e2, e3]
+  f <- le-bytes 258
+  f1 <- buffer-bytes f
+  _ <- release-buffer f
+  f2 <- is-true "rust [u8; N] result copied into a Buffer: u32::to_le_bytes" (f1 == Some (bytes-from-u8s [2, 1, 0, 0]))
+  g <- with-text "ok" (\t -> give-to-buffer (\x -> utf8-buffer x) t)
+  g1 <- buffer-bytes g
+  _ <- release-buffer g
+  g2 <- is-true "rust Result<String> result as a Buffer, Ok: String::from_utf8" (g1 == Some (string-to-bytes "ok"))
+  h <- with-bytes (bytes-from-u8s [255]) (\b -> give-to-buffer (\x -> utf8-buffer x) b)
+  h1 <- buffer-bytes h
+  _ <- release-buffer h
+  h2 <- is-true "rust Err as an empty Buffer: String::from_utf8(b\"\\xff\")" (h1 == None)
+  total [a1, c1, d1, e2, e3, f2, g2, h2]
 
 -- | Values: a constant and a unit enum variant, each named by `=PATH` and read as a result.
 rust-values: [IO] Int

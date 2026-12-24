@@ -99,7 +99,11 @@ A `Given` parameter (`g <- give h`, then the call) takes the value by value and 
 
 A `Buffer` parameter is lent `&mut` for the call: bytes the bridge owns, which the Rust
 function writes and the program reads afterwards (`buffer-bytes`). `zeroes n` makes one of
-`n` zero bytes; a Rust call declared to return `Buffer` gives its `Vec<u8>` as one.
+`n` zero bytes. A Rust call declared to return `Buffer` gives its `Vec<u8>` as one, and any
+other result that reads as bytes (`AsRef<[u8]>`: a `[u8; N]`, a typed array such as
+hybrid_array's `Array<u8, N>`, a `String`) copied into one; an `Err` or `None` gives an empty
+`Buffer`, the `Err` kept (types `u32::to_le_bytes`, `String::from_utf8 as a Buffer`). A result
+that does not read as bytes fails to build (refused `rust-buffer-result-not-bytes`).
 `release-buffer` drops it.
 
 | Rust parameter | the `Buffer` holds | construct it with | test |
