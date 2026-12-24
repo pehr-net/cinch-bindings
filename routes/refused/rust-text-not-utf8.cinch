@@ -4,7 +4,7 @@
 --
 -- expect-run: cinch-route: str::len: a text argument is not UTF-8
 
-import data/bytes
+import data/bytes as bytes
 import data/core
 import data/machine
 import route/held

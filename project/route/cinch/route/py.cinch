@@ -13,11 +13,12 @@
 -- A helper whose result is `Unit` keeps a Python exception for `route-error`, as any
 -- route import does.
 
-import data/bytes
+import data/bytes as bytes
 import data/core
-import data/list
+import data/list as list
 import data/machine
-import data/string
+import data/string as string
+import data/string (String)
 import route/held
 
 export omit, py-bool, py-int, py-float, py-str, py-bytes, py-list-i64, py-list-f64, py-list-text, py-list-held, py-tuple

@@ -7,10 +7,10 @@
 --
 -- expect: type mismatch: expected Buffer, found Held
 
-import data/bytes
+import data/bytes as bytes
 import data/core
 import data/machine
-import data/string
+import data/string as string
 import route/held
 
 foreign import ccall "<[u8]>::fill" fill: Buffer -> U8 -> [IO] Unit

@@ -6,11 +6,12 @@
 --
 -- Exit status: 0 every answer right; otherwise the number of the first check that failed.
 
-import data/bool
+import data/bool as bool
+import data/bool (not)
 import data/core
 import data/machine
-import data/option
-import data/string
+import data/option as option
+import data/string as string
 import route/held
 
 foreign import ccall "str::len" text-len: Held -> [IO] I64

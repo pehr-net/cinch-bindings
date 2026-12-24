@@ -10,11 +10,12 @@
 -- calls again. An export returns a negative `n` for its own errors. The loader and the macro
 -- recognise the `out` and `cap` pair by those names and hide it.
 
-import data/bytes
-import data/bytes-builder
+import data/bytes as bytes
+import data/bytes-builder as bytes-builder
+import data/bytes-builder (BytesBuilder)
 import data/core
 import data/machine
-import data/nat
+import data/nat as nat
 
 export lent-null, lent-bytes, lent-out
 

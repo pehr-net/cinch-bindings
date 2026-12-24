@@ -16,14 +16,16 @@
 import arrow/array
 import arrow/buf (i64-text)
 import arrow/ipc
-import data/bytes
-import data/bool
+import data/bytes as bytes
+import data/bool as bool
+import data/bool (not)
 import data/core
-import data/list
+import data/list as list
 import data/machine
-import data/nat
-import data/option
-import data/string
+import data/nat as nat
+import data/option as option
+import data/string as string
+import data/string (String)
 import route/held
 
 -- crates: memchr, regex, the standard library, and competitors/ (ours).

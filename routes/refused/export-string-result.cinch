@@ -5,7 +5,8 @@
 -- expect: String has no C representation at the foreign boundary
 
 import data/core
-import data/string
+import data/string as string
+import data/string (String)
 
 greeting: () -> String
 greeting _ = "hello"

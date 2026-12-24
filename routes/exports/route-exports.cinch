@@ -5,12 +5,13 @@
 -- `next-T` adds one, wrapping, so a caller sees both the value and the width's edge; a
 -- `RawPtr U8` followed by an integer is one byte-string argument in Rust and Python.
 
-import data/bytes
-import data/bytes-builder
+import data/bytes as bytes
+import data/bytes-builder as bytes-builder
+import data/bytes-builder (BytesBuilder)
 import data/core
 import data/machine
-import data/nat
-import data/string
+import data/nat as nat
+import data/string as string
 
 next-i8: I8 -> I8
 next-i8 x = wrapping-add-i8 x 1

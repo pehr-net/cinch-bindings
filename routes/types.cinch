@@ -10,14 +10,16 @@
 -- Exit status: the number of checks that failed.
 
 import arrow/buf (i64-text)
-import data/bool
-import data/bytes
+import data/bool as bool
+import data/bool (not)
+import data/bytes as bytes
 import data/core
-import data/list
+import data/list as list
 import data/machine
-import data/nat
-import data/option
-import data/string
+import data/nat as nat
+import data/option as option
+import data/string as string
+import data/string (String)
 import route/held
 import route/py
 

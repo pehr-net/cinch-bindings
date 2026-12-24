@@ -16,12 +16,14 @@
 -- `Buffer` is declared, so a program cannot write into a value it treats as immutable.
 -- Python's own values (lists, dicts, keywords left out) are built with `route/py`.
 
-import data/bytes
+import data/bytes as bytes
+import data/bytes (bytes-data)
 import data/core
 import data/machine
-import data/nat
-import data/option
-import data/string
+import data/nat as nat
+import data/option as option
+import data/string as string
+import data/string (String)
 
 export Held, Given, Buffer, zeroes, buffer-bytes, release-buffer, held-ok, give, release, with-text, with-bytes, held-text, held-bytes, held-none, route-error, failed-i64
 

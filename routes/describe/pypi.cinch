@@ -9,13 +9,14 @@
 --     --run -- /var/lib/cinch-arrow/src/describe/pypi/semver-3.2.2
 
 import arrow/buf (i64-text)
-import data/bool
+import data/bool as bool
 import data/core
-import data/list
+import data/list as list
 import data/machine
-import data/option
-import data/result
-import data/string
+import data/option as option
+import data/result as result
+import data/string as string
+import data/string (String)
 import effect/process
 import route/held
 import route/py
