@@ -978,7 +978,7 @@ pub mod py {
 // The route's own functions, which `route/held` imports. Each is fixed: the same in every
 // bridge.
 
-/// A view of Cinch text, `ptr` and `len` from `bytes-data` and `bytes-len-i64`.
+/// A view of Cinch text, `ptr` and `len` from `bytes-data` and `bytes/len-i64`.
 #[unsafe(export_name = "cinch_route::view_text")]
 pub extern "C" fn view_text(ptr: i64, len: i64) -> Held {
     hold(View { ptr: ptr as *const u8, len: usize::try_from(len).unwrap_or(0), text: true })
