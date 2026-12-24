@@ -55,6 +55,7 @@ fn rust_type(c: &str) -> Option<Tokens> {
         "u64" => quote!(u64),
         "f32" => quote!(f32),
         "f64" => quote!(f64),
+        "bool" => quote!(bool),
         "ptr" => quote!(*mut ::core::ffi::c_void),
         "void" => quote!(()),
         _ => return None,

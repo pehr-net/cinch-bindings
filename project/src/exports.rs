@@ -64,6 +64,7 @@ fn c_type(ty: &str) -> Option<&'static str> {
         "U64" | "Usize" => "u64",
         "F32" => "f32",
         "F64" => "f64",
+        "Bool" => "bool",
         "RawPtr" | "Ptr" | "MaybeNull" | "Borrowed" => "ptr",
         "()" | "Unit" => "void",
         _ => return None,
@@ -138,14 +139,28 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
         }
         let mut parts = arrows(&ty);
         let result = parts.pop().unwrap_or_default();
-        // A Unit parameter is no C parameter (`answer: () -> I64` takes none).
-        let params: Vec<Slot> = parts
-            .into_iter()
-            .filter(|p| c_type(p) != Some("void"))
-            .map(|p| Slot { c: c_type(&p), cinch: p })
-            .collect();
+        // A Unit parameter is no C parameter (`answer: () -> I64` takes none). A `Bytes`
+        // parameter is two, C's pointer and length, which the export copies in (Patch Series
+        // 0062). `owner[i]` is the Cinch parameter C parameter `i` belongs to.
         let names = parameter_names(sources, &cinch);
-        let name_of = |i: usize| names.get(i).cloned().unwrap_or_else(|| format!("a{i}"));
+        let mut params: Vec<Slot> = vec![];
+        let mut owner: Vec<usize> = vec![];
+        for (k, p) in parts.into_iter().filter(|p| c_type(p) != Some("void")).enumerate() {
+            if p == "Bytes" {
+                params.push(Slot { c: Some("ptr"), cinch: "RawPtr U8".to_owned() });
+                params.push(Slot { c: Some("i64"), cinch: "I64".to_owned() });
+                owner.extend([k, k]);
+            } else {
+                params.push(Slot { c: c_type(&p), cinch: p });
+                owner.push(k);
+            }
+        }
+        let name_of = |i: usize| {
+            let k = owner.get(i).copied().unwrap_or(i);
+            let base = names.get(k).cloned().unwrap_or_else(|| format!("a{k}"));
+            // The length half of a `Bytes` parameter: its own name, never `cap`.
+            if i > 0 && owner.get(i - 1) == Some(&k) { format!("{base}_len") } else { base }
+        };
         let mut args = vec![];
         let mut i = 0;
         while i < params.len() {

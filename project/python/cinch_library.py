@@ -38,6 +38,7 @@ _C = {
     'i8': ctypes.c_int8, 'i16': ctypes.c_int16, 'i32': ctypes.c_int32, 'i64': ctypes.c_int64,
     'u8': ctypes.c_uint8, 'u16': ctypes.c_uint16, 'u32': ctypes.c_uint32, 'u64': ctypes.c_uint64,
     'f32': ctypes.c_float, 'f64': ctypes.c_double, 'ptr': ctypes.c_void_p, 'void': None,
+    'bool': ctypes.c_bool,
 }
 
 
@@ -124,6 +125,11 @@ def _bind(library, export, read_bytes):
                 lent += len(raw)
             elif arg['kind'] in _RANGE:
                 words[at[0]] = _integer(export['name'], arg['kind'], value)
+            elif arg['kind'] == 'bool':
+                if not isinstance(value, bool):
+                    raise TypeError(f"{export['name']}(): {arg['name']} must be a bool, "
+                                    f"not {type(value).__name__}")
+                words[at[0]] = value
             else:
                 words[at[0]] = value
         if out is None:
