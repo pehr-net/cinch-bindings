@@ -292,9 +292,9 @@ def cargo(a, conf):
     # The macro's crate: its source and manifest as project/rust/exports holds them, publishable.
     macro_dir = out / macro['name']
     copy_text(a.files / 'rust/exports/src/lib.rs', macro_dir / 'src/lib.rs', 'project/rust/exports/src/lib.rs', '// {}')
-    # cinch-bindings' licence and NOTICE, which Apache-2.0 has travel with the code.
-    for f in ('LICENSE', 'NOTICE'):
-        shutil.copyfile(a.files / f, macro_dir / f)
+    # The licence and the macro crate's own NOTICE, which Apache-2.0 has travel with the code.
+    shutil.copyfile(a.files / 'LICENSE', macro_dir / 'LICENSE')
+    shutil.copyfile(a.files / 'rust/exports/NOTICE', macro_dir / 'NOTICE')
     macro_package = {k: v for k, v in macro.items() if k != 'publish'}
     macro_package['include'] = ['/src/', '/LICENSE', '/NOTICE']
     write(macro_dir / 'Cargo.toml', '# ' + HEADER.format(kind='cargo', source='project/rust/exports/Cargo.toml') + '\n' +

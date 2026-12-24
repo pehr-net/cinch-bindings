@@ -615,7 +615,7 @@ const PUBLISH_FILES: &[(&str, &str)] = &[
     ("rust/exports/Cargo.toml", include_str!("../rust/exports/Cargo.toml")),
     ("rust/exports/src/lib.rs", include_str!("../rust/exports/src/lib.rs")),
     ("LICENSE", include_str!("../../LICENSE")),
-    ("NOTICE", include_str!("../../NOTICE")),
+    ("rust/exports/NOTICE", include_str!("../rust/exports/NOTICE")),
 ];
 
 /// `DIR`, a PyPI project (`kind` pypi), a cargo workspace (cargo) or an install prefix
