@@ -1,0 +1,4 @@
+# DO NOT CHANGE - written by the maintainers' repository-settings tool; ask a
+# maintainer to change its settings instead. These folders are the Python and Rust
+# around the port, which GitHub's language detection skips.
+/bench/** linguist-detectable=false
