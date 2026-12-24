@@ -33,16 +33,16 @@ foreign import ccall "py:getattr" get-attr: Held -> Held -> [IO] Held
 foreign import ccall "py:.insert" list-insert: Held -> I64 -> Held -> [IO] Unit
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 ok: String -> [IO] Int
 ok name = do
-  _ <- say (string-concat "ok " name)
+  _ <- say (string/concat "ok " name)
   0
 
 fail: String -> String -> String -> [IO] Int
 fail name got want = do
-  _ <- say (string-concat-all ["FAIL ", name, ": got ", got, ", want ", want])
+  _ <- say (string/concat-all ["FAIL ", name, ": got ", got, ", want ", want])
   1
 
 is-i64: String -> I64 -> I64 -> [IO] Int
@@ -56,7 +56,7 @@ text-of h = do
 
 is-text: String -> String -> Option String -> [IO] Int
 is-text name want got = case got of
-  Some t -> if t == want then ok name else fail name (string-concat-all ["\"", t, "\""]) want
+  Some t -> if t == want then ok name else fail name (string/concat-all ["\"", t, "\""]) want
   None -> fail name "no text" want
 
 -- | `dir` first on Python's module path.
@@ -106,14 +106,14 @@ json-checks = do
 
 main: [IO] Int
 main = do
-  words <- process-args
+  words <- process/args
   case words of
     Ok (Cons dir Nil) -> do
       _ <- path-first dir
       s <- semver-checks
       j <- json-checks
       let failed = s + j
-      _ <- say (string-concat-all ["routes/describe/pypi.cinch: ", string-from-int failed, " checks failed"])
+      _ <- say (string/concat-all ["routes/describe/pypi.cinch: ", string/from-int failed, " checks failed"])
       failed
     _ -> do
       _ <- say "usage: pypi WHEEL-DIR (semver's unpacked wheel)"

@@ -17,5 +17,5 @@ foreign import ccall "<[u8]>::fill" fill: Buffer -> U8 -> [IO] Unit
 
 main: [IO] Int
 main = do
-  _ <- with-bytes (string-to-bytes "abc") (\v -> fill v 7)
+  _ <- with-bytes (string/to-bytes "abc") (\v -> fill v 7)
   0

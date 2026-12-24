@@ -126,16 +126,16 @@ foreign import ccall "py:abs" py-abs: Held -> [IO] Held
 foreign import ccall "py:int~held" int-of: Held -> [IO] I64
 
 say: String -> [IO] Unit
-say s = ioWrite (string-to-bytes (string-concat s "\n"))
+say s = ioWrite (string/to-bytes (string/concat s "\n"))
 
 ok: String -> [IO] Int
 ok name = do
-  _ <- say (string-concat "ok " name)
+  _ <- say (string/concat "ok " name)
   0
 
 fail: String -> String -> String -> [IO] Int
 fail name got want = do
-  _ <- say (string-concat-all ["FAIL ", name, ": got ", got, ", want ", want])
+  _ <- say (string/concat-all ["FAIL ", name, ": got ", got, ", want ", want])
   1
 
 -- | A check of an I64 answer.
@@ -143,7 +143,7 @@ is-i64: String -> I64 -> I64 -> [IO] Int
 is-i64 name want got = if eq-i64 want got then ok name else fail name (i64-text got) (i64-text want)
 
 f64-text: F64 -> String
-f64-text x = case string-from-bytes (f64-to-decimal x) of
+f64-text x = case string/from-bytes (f64-to-decimal x) of
   Some s -> s
   None -> "?"
 
@@ -154,7 +154,7 @@ is-f64 name want got = if feq-f64 want got then ok name else fail name (f64-text
 -- | A check of text a call gave.
 is-text: String -> String -> Option String -> [IO] Int
 is-text name want got = case got of
-  Some t -> if t == want then ok name else fail name (string-concat-all ["\"", t, "\""]) want
+  Some t -> if t == want then ok name else fail name (string/concat-all ["\"", t, "\""]) want
   None -> fail name "no text" want
 
 is-true: String -> Bool -> [IO] Int
@@ -165,8 +165,8 @@ is-error: String -> String -> [IO] Int
 is-error name part = do
   e <- route-error
   case e of
-    Some t -> if string-has-substring part t then ok name else fail name t (string-concat "an error with " part)
-    None -> fail name "no error" (string-concat "an error with " part)
+    Some t -> if string/has-substring part t then ok name else fail name t (string/concat "an error with " part)
+    None -> fail name "no error" (string/concat "an error with " part)
 
 -- | The text of `h`, then `h` released.
 text-of: Held -> [IO] Option String
@@ -268,8 +268,8 @@ rust-held = do
   d2 <- is-text "rust &str result, copied: str::trim" "x" d1
   e <- with-text "hi" (\t -> str-bytes t)
   e1 <- bytes-of e
-  e2 <- is-true "rust &[u8] result, copied: str::as_bytes" (e1 == Some (string-to-bytes "hi"))
-  f <- with-bytes (bytes-from-u8s [255, 0, 1]) (\b -> slice-len b)
+  e2 <- is-true "rust &[u8] result, copied: str::as_bytes" (e1 == Some (string/to-bytes "hi"))
+  f <- with-bytes (bytes/from-u8s [255, 0, 1]) (\b -> slice-len b)
   f1 <- is-i64 "rust &[u8] lent, any bytes: <[u8]>::len" 3 f
   g <- with-text "a" (\x -> with-text "b" (\y -> path-join x y))
   g1 <- text-of g
@@ -279,14 +279,14 @@ rust-held = do
   i <- with-text "h\u{e9}" (\t -> give-to (\g -> from-utf8 g) t)
   i1 <- text-of i
   i2 <- is-text "rust Given text as Vec<u8>: String::from_utf8" "h\u{e9}" i1
-  j <- with-bytes (bytes-from-u8s [255]) (\b -> give-to (\g -> from-utf8 g) b)
+  j <- with-bytes (bytes/from-u8s [255]) (\b -> give-to (\g -> from-utf8 g) b)
   j1 <- held-ok j
   _ <- release j
   j2 <- is-true "rust Given bytes, Err as an empty Held: String::from_utf8(b\"\\xff\")" (not j1)
   j3 <- is-error "rust Err kept: String::from_utf8" "invalid utf-8"
   k <- with-text "ab" (\t -> give-to (\g -> into-bytes g) t)
   k1 <- bytes-of k
-  k2 <- is-true "rust Given text as String, Vec<u8> result: String::into_bytes" (k1 == Some (string-to-bytes "ab"))
+  k2 <- is-true "rust Given text as String, Vec<u8> result: String::into_bytes" (k1 == Some (string/to-bytes "ab"))
   l <- with-text "x" (\x -> with-text "d" (\d -> text-or x d))
   l1 <- text-of l
   l2 <- is-text "rust Option<&str> parameter, Some: Option::unwrap_or" "x" l1
@@ -395,14 +395,14 @@ python-values = do
   j <- with-text "abc" (\t -> py-upper t)
   j1 <- text-of j
   j2 <- is-text "python text lent as str, str to held-text: str.upper" "ABC" j1
-  k <- with-bytes (bytes-from-u8s [255, 0]) (\b -> py-hex b)
+  k <- with-bytes (bytes/from-u8s [255, 0]) (\b -> py-hex b)
   k1 <- text-of k
   k2 <- is-text "python bytes lent as bytes: bytes.hex" "ff00" k1
   l <- with-text "ff" (\t -> py-fromhex t)
   l1 <- held-text l
   l2 <- is-true "python bytes not UTF-8 give no text" (l1 == None)
   l3 <- bytes-of l
-  l4 <- is-true "python bytes to held-bytes" (l3 == Some (bytes-from-u8s [255]))
+  l4 <- is-true "python bytes to held-bytes" (l3 == Some (bytes/from-u8s [255]))
   m <- py-list-i64 [1, 2, 3]
   m1 <- py-sum m
   m2 <- py-len m
@@ -455,10 +455,10 @@ python-values = do
   u2 <- bytes-of u
   u3 <- is-i64 "python numpy array from a list and a dtype keyword: numpy.array(dtype=)" 6 u1
   u4 <- is-true "python numpy array to held-bytes: tobytes()" (case u2 of
-                                                                    Some b -> eq-i64 (bytes-len-i64 b) 12
+                                                                    Some b -> eq-i64 (bytes/len-i64 b) 12
                                                                     None -> False)
   le64 <- py-str "<i8"
-  v <- with-bytes (string-to-bytes "abcdefgh") (\b -> np-frombuffer b le64)
+  v <- with-bytes (string/to-bytes "abcdefgh") (\b -> np-frombuffer b le64)
   _ <- release le64
   v1 <- np-sum v
   _ <- release v
@@ -572,19 +572,19 @@ python-keywords = do
 rust-buffer: [IO] Int
 rust-buffer = do
   b <- zeroes 3
-  _ <- with-bytes (string-to-bytes "abc") (\v -> copy-into b v)
+  _ <- with-bytes (string/to-bytes "abc") (\v -> copy-into b v)
   a <- buffer-bytes b
-  a1 <- is-true "rust &mut [u8] lent from zeroes, beside a lent &[u8]: <[u8]>::copy_from_slice" (a == Some (string-to-bytes "abc"))
+  a1 <- is-true "rust &mut [u8] lent from zeroes, beside a lent &[u8]: <[u8]>::copy_from_slice" (a == Some (string/to-bytes "abc"))
   _ <- fill b 7
   c <- buffer-bytes b
   _ <- release-buffer b
-  c1 <- is-true "rust &mut [u8] and a U8: <[u8]>::fill" (c == Some (bytes-from-u8s [7, 7, 7]))
+  c1 <- is-true "rust &mut [u8] and a U8: <[u8]>::fill" (c == Some (bytes/from-u8s [7, 7, 7]))
   v <- bytes-vec-new
   _ <- bytes-push v 9
   _ <- bytes-push v 8
   d <- buffer-bytes v
   _ <- release-buffer v
-  d1 <- is-true "rust Vec<u8> result as a Buffer, then &mut Vec<u8>: Vec::<u8>::new and push" (d == Some (bytes-from-u8s [9, 8]))
+  d1 <- is-true "rust Vec<u8> result as a Buffer, then &mut Vec<u8>: Vec::<u8>::new and push" (d == Some (bytes/from-u8s [9, 8]))
   e <- zeroes (wrapping-sub-i64 0 1)
   e1 <- buffer-bytes e
   _ <- release-buffer e
@@ -593,12 +593,12 @@ rust-buffer = do
   f <- le-bytes 258
   f1 <- buffer-bytes f
   _ <- release-buffer f
-  f2 <- is-true "rust [u8; N] result copied into a Buffer: u32::to_le_bytes" (f1 == Some (bytes-from-u8s [2, 1, 0, 0]))
+  f2 <- is-true "rust [u8; N] result copied into a Buffer: u32::to_le_bytes" (f1 == Some (bytes/from-u8s [2, 1, 0, 0]))
   g <- with-text "ok" (\t -> give-to-buffer (\x -> utf8-buffer x) t)
   g1 <- buffer-bytes g
   _ <- release-buffer g
-  g2 <- is-true "rust Result<String> result as a Buffer, Ok: String::from_utf8" (g1 == Some (string-to-bytes "ok"))
-  h <- with-bytes (bytes-from-u8s [255]) (\b -> give-to-buffer (\x -> utf8-buffer x) b)
+  g2 <- is-true "rust Result<String> result as a Buffer, Ok: String::from_utf8" (g1 == Some (string/to-bytes "ok"))
+  h <- with-bytes (bytes/from-u8s [255]) (\b -> give-to-buffer (\x -> utf8-buffer x) b)
   h1 <- buffer-bytes h
   _ <- release-buffer h
   h2 <- is-true "rust Err as an empty Buffer: String::from_utf8(b\"\\xff\")" (h1 == None)
@@ -632,5 +632,5 @@ main = do
   d <- python-values
   e <- python-keywords
   let failed = a + b + c + d + e
-  _ <- say (string-concat-all ["routes/types.cinch: ", string-from-int failed, " checks failed"])
+  _ <- say (string/concat-all ["routes/types.cinch: ", string/from-int failed, " checks failed"])
   failed

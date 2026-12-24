@@ -13,5 +13,5 @@ foreign import ccall "str::len" text-len: Held -> [IO] I64
 
 main: [IO] Int
 main = do
-  _ <- with-bytes (bytes-from-u8s [255]) (\b -> text-len b)
+  _ <- with-bytes (bytes/from-u8s [255]) (\b -> text-len b)
   0
