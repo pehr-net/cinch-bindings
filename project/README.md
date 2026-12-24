@@ -230,7 +230,10 @@ library), and
 build host links against: cinch-arrow's library, built on Ubuntu 26.04 (glibc 2.43), asks for
 symbols up to `GLIBC_2.39`, so auditwheel can give it no wider tag than
 `manylinux_2_39_x86_64`, which installs on distributions of 2024 and later; a wider reach
-means building on an older glibc. No sdist is made: an sdist of
+means building on an older glibc. The tag asked for is auditwheel's own setting,
+`AUDITWHEEL_PLAT` (`manylinux_2_28_x86_64`, as PyPA's manylinux images set it); unset,
+auditwheel gives the widest the library allows, and a library that needs more than the tag
+asked for is refused. No sdist is made: an sdist of
 a prebuilt library would carry the same binary and build it into a wheel for any platform,
 wrongly, so the project publishes wheels only, as binary-only projects do; the source is the
 Cinch tree the repository holds.
@@ -240,6 +243,13 @@ interactive shell's completion), but not to a static checker or an editor's comp
 which read a `.pyi` stub; a stub is source per library, and whether to write one is a
 decision held for Pehr.
 
+**Every shared library a package carries** is stripped of what no caller's load reads (debug
+information, the static symbol table, the bitcode Rust's standard library embeds) and has the
+SONAME `lib<name>.so.<major>`, the major being package.toml's version's first number, set by
+patchelf so the version is read in one place. **File dates** in the wheel and the crate follow
+`SOURCE_DATE_EPOCH`, which the caller sets to the port commit's time (`stage3.py package`
+does); unset, the build says its result is not reproducible.
+
 **`--make-cargo DIR`** writes a cargo workspace of two crates:
 
 ```
@@ -248,7 +258,7 @@ DIR/cinch-arrow/Cargo.toml                   [package] metadata, `links`, `inclu
 DIR/cinch-arrow/build.rs, src/lib.rs         rust/build.rs and rust/lib.rs
 DIR/cinch-arrow/prebuilt/x86_64-unknown-linux-gnu/libcinch_arrow.a, .exports.json
 DIR/cinch-arrow/README.md, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md
-DIR/cinch-exports/Cargo.toml, src/lib.rs, LICENSE   the macro, rust/exports
+DIR/cinch-exports/Cargo.toml, src/lib.rs, LICENSE, NOTICE   the macro, rust/exports
 ```
 
 The library's crate carries the static library for its target, so its user needs neither the
@@ -267,6 +277,24 @@ For cinch-arrow (2026-12-23, cincha): the static library is 81.2 MB as linked an
 packed; the `.crate` is 514 KB, the macro's 8 KB; the wheel is 1.5 MB, the shared library
 inside it 5.3 MB.
 
+**`--make-prefix DIR`** lays both libraries out as an install prefix, the tree a
+distribution's package installs (cinch-bindings' docs/packaging.md):
+
+```
+DIR/lib/lib<name>.so.<major>, lib<name>.so -> it    the shared library, stripped, with its SONAME
+DIR/lib/lib<name>.a                                 the static library, cut as the crate's is
+DIR/lib/lib<name>.exports.json                      the exports manifest
+DIR/lib/pkgconfig/<stem>.pc                         relocatable, through ${pcfiledir}
+DIR/share/doc/<stem>/                               README.md, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md
+```
+
+A crate links that library instead of building or unpacking one when `CINCH_SYSTEM_LIBRARY`
+is `1`, or when it carries nothing prebuilt and `CINCH_PROJECT` is unset, as a distribution's
+source package of the crate does: its build script asks pkg-config (`PKG_CONFIG_PATH`) for the
+library's directory and finds the manifest there (rust/build.rs). The Nix function
+`cinchPort` (nix/cinch-port.nix, the repository's flake) builds this prefix from a port's
+source.
+
 **Checked** by `python3 infra/stage3.py package --patched`, on the VM, offline: the wheel pip
 installed into a fresh venv from DIR/dist (`--no-index`) and `cinch_arrow.sum` called on a
 file whose sum is known; `cargo package --workspace` over the cargo tree; and
@@ -278,9 +306,11 @@ runs): cargo 1.100.1 verifies a crate whose dependency is another crate of the w
 through a temporary registry, which offline fails inside cargo ("no hash listed for
 cinch-exports"), so the step packs with `--no-verify`.
 
-**What is still missing.** auditwheel, patchelf and twine on the build hosts (apt
-`python3-auditwheel`, `patchelf`, `twine`, in infra/conf.py's packages), so a run gives the
-manylinux wheel and checks it; a wheel and a static library for each further platform (one
+The same run lays the packages out twice from one build and requires the same bytes, reads
+the SONAME, checks the macro crate's NOTICE, and, where the host has pkg-config, builds the
+consumer again with `CINCH_SYSTEM_LIBRARY=1` against the prefix.
+
+**What is still missing.** A wheel and a static library for each further platform (one
 build per target, as the `prebuilt/<target>/` layout and the wheel tags expect: aarch64,
 musl); type stubs, if Pehr wants them; the licences of a route bridge's crates. None of this
 has been published, and nothing here publishes.

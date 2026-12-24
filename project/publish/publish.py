@@ -1,8 +1,8 @@
 """Lay out a Cinch library as a PyPI project or a crates.io crate: run by cinch-project
 (`--make-pypi DIR`, `--make-cargo DIR`), not imported.
 
-    python3 -I publish.py pypi|cargo DIR --root ROOT --stem STEM --target TRIPLE
-                          --library LIB --manifest JSON --files FILES
+    python3 -I publish.py pypi|cargo|prefix DIR --root ROOT --stem STEM --target TRIPLE
+                          --library LIB [--static LIB] --manifest JSON --files FILES
 
 ROOT is the library's source tree: its `package.toml` (Cinch's manifest) gives the name's
 version, description and licence, and its `[publish]` table the rest (cinch-arrow's
@@ -19,6 +19,21 @@ with patchelf) then gives the wheel its manylinux tag, which PyPI requires, and 
 twine) checks it; where either is missing the run says so and the wheel keeps its
 `linux_<arch>` tag, which PyPI refuses. No sdist: the library is prebuilt, so an sdist would
 hold the same binary and build it into a wheel on any platform, wrongly.
+
+prefix writes DIR as an install prefix, the layout a Debian package's or a Nix derivation's
+install step takes whole: `lib/lib<name>.so.<major>` with that SONAME and `lib/lib<name>.so`
+linking to it, `lib/lib<name>.a` reduced as the crate's is, `lib/lib<name>.exports.json`,
+`lib/pkgconfig/<stem>.pc` (relocatable, through `${pcfiledir}`), and the readme and licence
+files under `share/doc/<stem>/`. LIB is the shared library and `--static` the static one.
+
+Every shared library this writes is stripped of what no caller's load reads (debug
+information, the static symbol table, the bitcode Rust's standard library embeds) and carries
+the SONAME `lib<name>.so.<major>`, the major being package.toml's version's first number;
+patchelf sets it, so the version is read in one place. File dates in a wheel or a crate follow
+`SOURCE_DATE_EPOCH`, which the caller sets to the port commit's time; unset, the run says the
+result is not reproducible. auditwheel's target tag is its own setting, `AUDITWHEEL_PLAT`
+(`manylinux_2_28_x86_64`, for one), which PyPA's manylinux images set; unset, auditwheel
+gives the widest tag the library's symbol versions allow.
 
 cargo writes DIR as a cargo workspace of two crates: `<stem>`, the library's crate with the
 static library and manifest under `prebuilt/<target>/`, which the fixed build script links
@@ -39,6 +54,7 @@ Cargo.toml is written by `toml_lines`, a few lines of our own, because the TOML 
 
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -79,6 +95,7 @@ def config(root):
             fail(f'{path}: names {f}, which {root} does not hold')
     own = doc['license']
     return {
+        'major': doc['version'].split('.')[0],
         'version': doc['version'], 'description': doc['description'],
         'license': f'{own} AND {BUNDLED}' if own not in BUNDLED.split(' AND ') else BUNDLED,
         'license_files': files, 'readme': publish.get('readme'),
@@ -137,6 +154,22 @@ def toml_lines(tables):
     return '\n'.join(lines) + '\n'
 
 
+def strip(source, dest, conf, name):
+    """`source`, a shared library, copied to `dest` stripped and named `lib<name>.so.<major>`."""
+    run(['llvm-objcopy', '--strip-debug', '--strip-unneeded', '--remove-section=.llvmbc',
+         '--remove-section=.llvmcmd', source, dest])
+    run(['patchelf', '--set-soname', f'lib{name}.so.{conf["major"]}', dest])
+
+
+def reproducible():
+    """Whether file dates follow SOURCE_DATE_EPOCH, said once per run when they do not."""
+    if os.environ.get('SOURCE_DATE_EPOCH'):
+        return True
+    print('publish: SOURCE_DATE_EPOCH is not set: file dates are the build\'s, so the result is '
+          'not reproducible', flush=True)
+    return False
+
+
 def common(conf, root, out):
     """The readme and licence files, beside every package's manifest."""
     if conf['readme']:
@@ -156,7 +189,7 @@ def pypi(a, conf):
     package = out / 'src' / name
     copy_text(a.files / 'python/cinch_library.py', package / '__init__.py',
               'project/python/cinch_library.py', '# {}')
-    shutil.copyfile(a.library, package / a.library.name)
+    strip(a.library, package / a.library.name, conf, name)
     shutil.copyfile(a.manifest, package / 'exports.json')
     common(conf, a.root, out)
     copy_text(a.files / 'publish' / NOTICES, out / NOTICES, 'project/publish/' + NOTICES, '<!-- {} -->\n')
@@ -191,6 +224,8 @@ def pypi(a, conf):
         shutil.rmtree(litter, ignore_errors=True)
     wheel = next(dist.glob('*.whl'))
     if shutil.which('auditwheel'):
+        plat = os.environ.get('AUDITWHEEL_PLAT')
+        print(f'publish: auditwheel target {plat or "the widest the library allows"} (AUDITWHEEL_PLAT)', flush=True)
         run(['auditwheel', 'show', wheel])
         run(['auditwheel', 'repair', '--wheel-dir', dist, wheel])
         wheel.unlink()
@@ -257,27 +292,57 @@ def cargo(a, conf):
     # The macro's crate: its source and manifest as project/rust/exports holds them, publishable.
     macro_dir = out / macro['name']
     copy_text(a.files / 'rust/exports/src/lib.rs', macro_dir / 'src/lib.rs', 'project/rust/exports/src/lib.rs', '// {}')
-    shutil.copyfile(a.files / 'LICENSE', macro_dir / 'LICENSE')
+    # cinch-bindings' licence and NOTICE, which Apache-2.0 has travel with the code.
+    for f in ('LICENSE', 'NOTICE'):
+        shutil.copyfile(a.files / f, macro_dir / f)
     macro_package = {k: v for k, v in macro.items() if k != 'publish'}
-    macro_package['include'] = ['/src/', '/LICENSE']
+    macro_package['include'] = ['/src/', '/LICENSE', '/NOTICE']
     write(macro_dir / 'Cargo.toml', '# ' + HEADER.format(kind='cargo', source='project/rust/exports/Cargo.toml') + '\n' +
           toml_lines({'package': macro_package, 'lib': macro_manifest['lib'], 'dependencies': macro_manifest['dependencies']}))
     write(out / 'Cargo.toml', '# ' + HEADER.format(kind='cargo', source='package.toml') + '\n' +
           toml_lines({'workspace': {'members': [a.stem, macro['name']], 'resolver': '3'}}))
 
 
+def prefix(a, conf):
+    out = a.dir
+    fresh(out, f'lib/pkgconfig/{a.stem}.pc')
+    name = a.stem.replace('-', '_')
+    lib = out / 'lib'
+    lib.mkdir(parents=True)
+    soname = f'lib{name}.so.{conf["major"]}'
+    strip(a.library, lib / soname, conf, name)
+    (lib / f'lib{name}.so').symlink_to(soname)
+    if not a.static:
+        fail('prefix: --static names no static library')
+    reduce(a.static, lib / f'lib{name}.a', [e['symbol'] for e in json.loads(a.manifest.read_text())['exports']])
+    shutil.copyfile(a.manifest, lib / f'lib{name}.exports.json')
+    doc = out / 'share' / 'doc' / a.stem
+    doc.mkdir(parents=True)
+    common(conf, a.root, doc)
+    copy_text(a.files / 'publish' / NOTICES, doc / NOTICES, 'project/publish/' + NOTICES, '<!-- {} -->\n')
+    # Relocatable: the prefix is wherever the file is, two levels up.
+    write(lib / 'pkgconfig' / f'{a.stem}.pc', '\n'.join([
+        '# ' + HEADER.format(kind='prefix', source='package.toml'),
+        'prefix=${pcfiledir}/../..', 'libdir=${prefix}/lib', '',
+        f'Name: {a.stem}', f'Description: {conf["description"]}', f'Version: {conf["version"]}',
+        f'Libs: -L${{libdir}} -l{name}', 'Libs.private: -ldl -lpthread -lm', '']))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('kind', choices=('pypi', 'cargo'))
+    ap.add_argument('kind', choices=('pypi', 'cargo', 'prefix'))
     ap.add_argument('dir', type=pathlib.Path)
     for flag in ('root', 'library', 'manifest', 'files'):
         ap.add_argument(f'--{flag}', type=pathlib.Path, required=True)
+    ap.add_argument('--static', type=pathlib.Path)
     ap.add_argument('--stem', required=True)
     ap.add_argument('--target', required=True)
     a = ap.parse_args()
     a.dir = a.dir.absolute()
     conf = config(a.root)
-    (pypi if a.kind == 'pypi' else cargo)(a, conf)
+    if a.kind != 'prefix':
+        reproducible()
+    {'pypi': pypi, 'cargo': cargo, 'prefix': prefix}[a.kind](a, conf)
     print(f'publish: {a.kind}: {a.dir}', flush=True)
 
 
