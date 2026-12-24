@@ -125,6 +125,14 @@ echo b = b
 pick: Bool -> Bytes -> Bytes -> Bytes
 pick first a b = if first then a else b
 
+-- | The length of a byte string copied in (0062), and of the same bytes lent: the two
+-- calls differ only by the copy, so copycost.py times one against the other.
+size: Bytes -> I64
+size b = bytes/len-i64 b
+
+lent-size: RawPtr U8 -> I64 -> I64
+lent-size p len = if lent-null p then 0 else len
+
 -- | `Bool` both ways (Patch Series 0063).
 both: Bool -> Bool -> Bool
 both a b = if a then b else False
@@ -144,3 +152,5 @@ foreign export ccall "rt_echo" echo: Bytes -> Bytes
 foreign export ccall "rt_pick" pick: Bool -> Bytes -> Bytes -> Bytes
 foreign export ccall "rt_both" both: Bool -> Bool -> Bool
 foreign export ccall "rt_flip" flip: Bool -> Bool
+foreign export ccall "rt_size" size: Bytes -> I64
+foreign export ccall "rt_lent_size" lent-size: RawPtr U8 -> I64 -> I64
