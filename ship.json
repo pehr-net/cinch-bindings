@@ -1,5 +1,5 @@
 [
- "project/Cargo.toml", "project/Cargo.lock", "project/src", "project/python", "project/rust", "project/route",
+ "project/Cargo.toml", "project/src", "project/python", "project/rust", "project/route",
  "project/publish",
  "project/describe/Cargo.toml", "project/describe/Cargo.lock", "project/describe/src", "project/describe/python",
  "routes",
