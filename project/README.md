@@ -433,9 +433,9 @@ function is refused by rustc, so it is called through a safe function of a crate
   the same files byte for byte (a `target/` directory aside); otherwise the build is
   refused, naming both directories and the first file that differs, and the fix is to
   rebuild cinch-project from the run's `project/`.
-- **Building cinch-project takes `LICENSE` beside `project/`.** The driver carries this
-  repository's licence into the packages it lays out, read at build time from `../LICENSE`,
-  so a tree that ships `project/` to build the driver ships the top-level `LICENSE` with it.
+- **`project/` builds shipped alone.** Its `LICENSE` is a copy of the repository's, which the
+  driver carries into the packages it lays out; a unit test holds the two equal where both
+  are present, so a change to one is copied to the other.
 
 A build whose imports changed recompiles only the bridge crate itself, about 1 s on cincha;
 its crates are built once per output directory. Each call through a route costs what its

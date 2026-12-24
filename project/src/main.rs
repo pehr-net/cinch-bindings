@@ -637,7 +637,7 @@ const PUBLISH_FILES: &[(&str, &str)] = &[
     ("rust/lib.rs", include_str!("../rust/lib.rs")),
     ("rust/exports/Cargo.toml", include_str!("../rust/exports/Cargo.toml")),
     ("rust/exports/src/lib.rs", include_str!("../rust/exports/src/lib.rs")),
-    ("LICENSE", include_str!("../../LICENSE")),
+    ("LICENSE", include_str!("../LICENSE")),
     ("rust/exports/NOTICE", include_str!("../rust/exports/NOTICE")),
 ];
 
@@ -691,5 +691,17 @@ fn main() {
             process::exit(1)
         });
         process::exit(status.code().unwrap_or(128));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// `project/LICENSE` is a copy of the repository's, so that `project/` builds shipped alone.
+    /// Where the repository's own is beside it, the two are the same file.
+    #[test]
+    fn licence_is_the_repositorys() {
+        let own = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let Ok(repository) = std::fs::read_to_string(own.join("../LICENSE")) else { return };
+        assert_eq!(include_str!("../LICENSE"), repository, "copy LICENSE over project/LICENSE again");
     }
 }
