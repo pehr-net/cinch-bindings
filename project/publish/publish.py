@@ -3,6 +3,8 @@
 
     python3 -I publish.py pypi|cargo|prefix DIR --root ROOT --stem STEM --target TRIPLE
                           --library LIB [--static LIB] --manifest JSON --files FILES
+                          [--libdir REL]
+    python3 -I publish.py debian DIR --root ROOT --stem STEM --files FILES
 
 ROOT is the library's source tree: its `package.toml` (Cinch's manifest) gives the name's
 version, description and licence, and its `[publish]` table the rest (cinch-arrow's
@@ -25,6 +27,20 @@ install step takes whole: `lib/lib<name>.so.<major>` with that SONAME and `lib/l
 linking to it, `lib/lib<name>.a` reduced as the crate's is, `lib/lib<name>.exports.json`,
 `lib/pkgconfig/<stem>.pc` (relocatable, through `${pcfiledir}`), and the readme and licence
 files under `share/doc/<stem>/`. LIB is the shared library and `--static` the static one.
+`--libdir REL` puts the libraries and the pkg-config file under REL in place of `lib`, as
+Debian's multiarch path (`lib/x86_64-linux-gnu`) wants.
+
+debian writes DIR/debian, the directory a Debian source package of the library builds from, DIR
+being the library's source tree: debian/rules, the fixed file publish/debian/rules, which
+builds the prefix with cinch-project and installs it; and the data each package needs, from
+package.toml: control (`lib<stem><major>` with the shared library, `lib<stem>-dev` with the
+link, the static library, the exports manifest and the pkg-config file), changelog (the
+version, dated SOURCE_DATE_EPOCH), copyright (DEP-5, its licence texts from
+THIRD-PARTY-NOTICES.md), the packages' install and docs lists, not-installed (the licence file,
+whose text copyright holds), and cinch.mk, which tells debian/rules the entry and stem. The
+maintainer is `[publish] maintainer`, else DEBFULLNAME and DEBEMAIL, as Debian's own tools take
+them. The source format is `3.0 (native)`: the version is package.toml's, with no Debian
+revision. LIB, JSON and TRIPLE are not read.
 
 Every shared library this writes is stripped of what no caller's load reads (debug
 information, the static symbol table, the bitcode Rust's standard library embeds) and carries
@@ -59,6 +75,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 
 try:
@@ -108,6 +125,7 @@ def config(root):
         'keywords': publish.get('keywords', []), 'categories': publish.get('categories', []),
         'classifiers': publish.get('classifiers', []),
         'requires_python': publish.get('requires-python', '>=3.9'),
+        'maintainer': publish.get('maintainer'), 'own_license': own, 'notices': publish.get('notices', []),
     }
 
 
@@ -299,9 +317,9 @@ def cargo(a, conf):
 
 def prefix(a, conf):
     out = a.dir
-    fresh(out, f'lib/pkgconfig/{a.stem}.pc')
+    fresh(out, f'{a.libdir}/pkgconfig/{a.stem}.pc')
     name = a.stem.replace('-', '_')
-    lib = out / 'lib'
+    lib = out / a.libdir
     lib.mkdir(parents=True)
     soname = f'lib{name}.so.{conf["major"]}'
     strip(a.library, lib / soname, conf, name)
@@ -314,29 +332,147 @@ def prefix(a, conf):
     doc.mkdir(parents=True)
     common(conf, a.root, doc)
     copy_text(a.files / 'publish' / NOTICES, doc / NOTICES, 'project/publish/' + NOTICES, '<!-- {} -->\n')
-    # Relocatable: the prefix is wherever the file is, two levels up.
+    # Relocatable: the prefix is wherever the file is, one level above the library directory.
+    up = '/'.join(['..'] * (len(pathlib.PurePosixPath(a.libdir).parts) + 1))
     write(lib / 'pkgconfig' / f'{a.stem}.pc', '\n'.join([
         '# ' + HEADER.format(kind='prefix', source='package.toml'),
-        'prefix=${pcfiledir}/../..', 'libdir=${prefix}/lib', '',
+        f'prefix=${{pcfiledir}}/{up}', f'libdir=${{prefix}}/{a.libdir}', '',
         f'Name: {a.stem}', f'Description: {conf["description"]}', f'Version: {conf["version"]}',
         f'Libs: -L${{libdir}} -l{name}', 'Libs.private: -ldl -lpthread -lm', '']))
 
 
+DEP5 = 'https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/'
+
+
+def dep5_name(spdx):
+    """A licence's DEP-5 short name: an exception is written `with <name> exception`."""
+    name, _, exception = spdx.partition(' WITH ')
+    return f'{name} with {exception.removesuffix("-exception")} exception' if exception else name
+
+
+def dep5_text(text):
+    """Text as a deb822 field's continuation lines: each indented, a blank line as ` .`."""
+    lines = [line for line in text.strip('\n').split('\n') if not line.startswith('```')]
+    return '\n'.join(f' {line}' if line.strip() else ' .' for line in lines)
+
+
+def debian(a, conf):
+    out = a.dir / 'debian'
+    fresh(out, 'control')
+    stem, name, major = a.stem, a.stem.replace('-', '_'), conf['major']
+    lib_pkg = f'lib{stem}{"-" if stem[-1].isdigit() else ""}{major}'
+    dev_pkg = f'lib{stem}-dev'
+    maintainer = conf['maintainer']
+    if not maintainer and os.environ.get('DEBFULLNAME') and os.environ.get('DEBEMAIL'):
+        maintainer = f'{os.environ["DEBFULLNAME"]} <{os.environ["DEBEMAIL"]}>'
+    if not maintainer:
+        fail('debian: name the maintainer, `[publish] maintainer = "Name <email>"` in package.toml, '
+             'or DEBFULLNAME and DEBEMAIL')
+    if not os.environ.get('SOURCE_DATE_EPOCH'):
+        fail('debian: SOURCE_DATE_EPOCH is unset; the changelog\'s date is the packages\' date')
+    epoch = int(os.environ['SOURCE_DATE_EPOCH'])
+    header = '# DO NOT CHANGE - Autogenerated by cinch-bindings\' project/publish/publish.py debian. Edit package.toml instead.'
+    homepage = conf['homepage'] or conf['repository']
+    long = (f' The library is compiled from its Cinch source by cinch-project. Its exports\n'
+            f' manifest, lib{name}.exports.json in {dev_pkg}, lists the\n functions it exports.')
+    write(out / 'control', '\n'.join([
+        header,
+        '# The Cinch compiler is not a Build-Depends until it is a Debian package: debian/rules',
+        '# takes it from CINCH_PROJECT and CINCH_STAGE.',
+        f'Source: {stem}', 'Section: libs', 'Priority: optional', f'Maintainer: {maintainer}',
+        'Build-Depends: debhelper-compat (= 13), python3, python3-tomli-w, llvm, binutils, patchelf',
+        'Standards-Version: 4.7.2', *([f'Homepage: {homepage}'] if homepage else []), 'Rules-Requires-Root: no', '',
+        f'Package: {lib_pkg}', 'Architecture: any', 'Multi-Arch: same',
+        'Depends: ${shlibs:Depends}, ${misc:Depends}',
+        f'Description: {conf["description"]}', long, '',
+        f'Package: {dev_pkg}', 'Section: libdevel', 'Architecture: any', 'Multi-Arch: same',
+        f'Depends: {lib_pkg} (= ${{binary:Version}}), ${{misc:Depends}}',
+        f'Description: development files for {lib_pkg}',
+        f' The link to lib{name}.so.{major}, the static library, the exports manifest',
+        f' and the pkg-config file ({stem}.pc), for building against {lib_pkg}:',
+        f' {conf["description"]}.', '']))
+    when = time.strftime('%a, %d %b %Y %H:%M:%S +0000', time.gmtime(epoch))
+    # The suite is the building host's release (VERSION_CODENAME), as its lintian profile expects.
+    suite = next((line.split('=', 1)[1].strip().strip('"') for line in
+                  pathlib.Path('/etc/os-release').read_text().splitlines() if line.startswith('VERSION_CODENAME=')), 'unstable')
+    write(out / 'changelog', f'{stem} ({conf["version"]}) {suite}; urgency=medium\n\n'
+          f'  * {stem} {conf["version"]}, built from its Cinch source by cinch-project.\n\n'
+          f' -- {maintainer}  {when}\n')
+    notices = (a.files / 'publish' / NOTICES).read_text()
+    sections = {}
+    for chunk in notices.split('\n## ')[1:]:
+        heading, _, body = chunk.partition('\n')
+        sections[heading] = body
+    ids = list(dict.fromkeys(i.strip() for i in conf['license'].split(' AND ')))
+    paragraphs = []
+    for spdx in ids:
+        apache = 'On Debian systems, the full text of the Apache License, Version 2.0, is in\n/usr/share/common-licenses/Apache-2.0.'
+        if spdx == 'Apache-2.0':
+            text = apache
+        elif spdx == 'Apache-2.0 WITH LLVM-exception':
+            # Apache-2.0 by reference, as Debian policy asks, and the exception's own text.
+            body = next(body for heading, body in sections.items() if heading.startswith(spdx))
+            mark = '---- LLVM Exceptions to the Apache 2.0 License ----'
+            if mark not in body:
+                fail(f'debian: {NOTICES} has no "{mark}" in its {spdx} section')
+            text = apache + '\n\n' + mark + body.split(mark, 1)[1]
+        else:
+            found = [body for heading, body in sections.items() if heading.split(' (')[0].split(';')[0] == spdx]
+            if not found:
+                fail(f'debian: {NOTICES} has no section for {spdx}')
+            text = found[0]
+        paragraphs.append(f'License: {dep5_name(spdx)}\n{dep5_text(text)}')
+    authors = ', '.join(conf['authors']) or maintainer
+    year = time.gmtime(epoch).tm_year
+    write(out / 'copyright', '\n'.join([
+        header, f'Format: {DEP5}', f'Upstream-Name: {stem}', *([f'Source: {conf["repository"]}'] if conf['repository'] else []),
+        f'License: {" and ".join(dep5_name(i) for i in ids)}',
+        'Comment: The shared library holds the library\'s own code and what every library',
+        ' cinch-project builds links besides: Cinch\'s runtime and standard library,',
+        f' Rust\'s standard library and compiler-rt\'s builtins. {NOTICES},',
+        ' installed beside this file, names each component and the licence it is',
+        ' redistributed under.', '',
+        'Files: *', f'Copyright: {year} {authors}', f'License: {dep5_name(conf["own_license"])}', '',
+        '\n\n'.join(paragraphs), '']))
+    doc = f'debian/tmp/usr/share/doc/{stem}'
+    shipped = [f'{doc}/{pathlib.Path(f).name}' for f in conf['notices']]
+    write(out / f'{lib_pkg}.install', f'{header}\nusr/lib/*/lib{name}.so.*\n')
+    write(out / f'{dev_pkg}.install', '\n'.join([header, f'usr/lib/*/lib{name}.so', f'usr/lib/*/lib{name}.a',
+                                                  f'usr/lib/*/lib{name}.exports.json', f'usr/lib/*/pkgconfig/{stem}.pc', '']))
+    write(out / f'{lib_pkg}.docs', '\n'.join([header, *shipped, f'{doc}/{NOTICES}',
+                                                *([f'{doc}/README.md'] if conf['readme'] else []), '']))
+    # The licence's own text is in debian/copyright (common-licenses for Apache-2.0), so the
+    # prefix's copy of the licence file is left out on purpose.
+    licence = [f'usr/share/doc/{stem}/{pathlib.Path(f).name}' for f in conf['license_files'] if f not in conf['notices']]
+    write(out / 'not-installed', '\n'.join([header, *licence, '']))
+    write(out / 'cinch.mk', '\n'.join([header, f'CINCH_ENTRY := {stem}.cinch', f'CINCH_STEM := {stem}',
+                                       f'CINCH_LIB_PACKAGE := {lib_pkg}', '']))
+    write(out / 'source' / 'format', '3.0 (native)\n')
+    rules = (a.files / 'publish' / 'debian' / 'rules').read_text()
+    shebang, _, rest = rules.partition('\n')
+    write(out / 'rules', f'{shebang}\n# {COPIED.format(source="project/publish/debian/rules")}\n{rest}')
+    (out / 'rules').chmod(0o755)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('kind', choices=('pypi', 'cargo', 'prefix'))
+    ap.add_argument('kind', choices=('pypi', 'cargo', 'prefix', 'debian'))
     ap.add_argument('dir', type=pathlib.Path)
-    for flag in ('root', 'library', 'manifest', 'files'):
+    for flag in ('root', 'files'):
         ap.add_argument(f'--{flag}', type=pathlib.Path, required=True)
-    ap.add_argument('--static', type=pathlib.Path)
+    for flag in ('library', 'manifest', 'static'):
+        ap.add_argument(f'--{flag}', type=pathlib.Path)
     ap.add_argument('--stem', required=True)
-    ap.add_argument('--target', required=True)
+    ap.add_argument('--target')
+    ap.add_argument('--libdir', default='lib', help='prefix: the libraries\' directory under DIR (default lib)')
     a = ap.parse_args()
+    if a.kind != 'debian' and not (a.library and a.manifest and a.target):
+        fail(f'{a.kind}: --library, --manifest and --target are required')
     a.dir = a.dir.absolute()
     conf = config(a.root)
-    if a.kind != 'prefix':
+    if a.kind not in ('prefix', 'debian'):
         reproducible()
-    {'pypi': pypi, 'cargo': cargo, 'prefix': prefix}[a.kind](a, conf)
+    {'pypi': pypi, 'cargo': cargo, 'prefix': prefix, 'debian': debian}[a.kind](a, conf)
     print(f'publish: {a.kind}: {a.dir}', flush=True)
 
 
