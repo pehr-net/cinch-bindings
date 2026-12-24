@@ -608,6 +608,7 @@ fn wheel(a: &Args, out: &Path, target: &str, stem: &str, shared: &Path, manifest
 /// them there), and the licence of the driver's own code, which the macro's crate carries.
 const PUBLISH_FILES: &[(&str, &str)] = &[
     ("publish/publish.py", include_str!("../publish/publish.py")),
+    ("publish/setup.py", include_str!("../publish/setup.py")),
     ("publish/THIRD-PARTY-NOTICES.md", include_str!("../publish/THIRD-PARTY-NOTICES.md")),
     ("python/cinch_library.py", PYTHON_LOADER),
     ("rust/build.rs", include_str!("../rust/build.rs")),

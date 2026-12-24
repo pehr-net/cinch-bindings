@@ -211,6 +211,7 @@ nothing gathers yet, so `--make-*` refuses one.
 
 ```
 DIR/pyproject.toml              [project] metadata, setuptools as the build backend
+DIR/setup.py                    publish/setup.py: the wheel is platlib, tagged py3-none
 DIR/README.md, LICENSE, NOTICE, THIRD-PARTY-NOTICES.md
 DIR/src/cinch_arrow/__init__.py the loader, python/cinch_library.py
 DIR/src/cinch_arrow/libcinch_arrow.so, exports.json
@@ -219,11 +220,11 @@ DIR/dist/cinch_arrow-0.1.0-py3-none-<platform>.whl
 
 The wheel is built from that tree by setuptools' own PEP 517 backend (the distro's
 `python3-setuptools`), so `pip wheel DIR` makes the same one. It is tagged `py3-none`, since
-ctypes, not Python's ABI, calls the library. PyPI accepts a Linux wheel only under a
-manylinux or musllinux tag, which says which glibc it needs; `auditwheel repair` establishes
-it from the library's symbol versions and retags the wheel in DIR/dist (the wheel setuptools
-builds says `Root-Is-Purelib: true`, which auditwheel changes to platlib on finding the
-library), and
+ctypes, not Python's ABI, calls the library, and it is platlib (`Root-Is-Purelib: false`),
+since the library is built for one platform: the fixed publish/setup.py says both, as
+setuptools would otherwise build a pure wheel, which auditwheel refuses. PyPI accepts a Linux
+wheel only under a manylinux or musllinux tag, which says which glibc it needs; `auditwheel repair` establishes
+it from the library's symbol versions and retags the wheel in DIR/dist, and
 `twine check --strict` checks the result. Both run when the host carries them (apt's
 `python3-auditwheel` with `patchelf`, and `twine`); without them the wheel keeps its
 `linux_<arch>` tag, which PyPI refuses, and the build says so. The tag follows the glibc the

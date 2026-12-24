@@ -189,6 +189,7 @@ def pypi(a, conf):
     package = out / 'src' / name
     copy_text(a.files / 'python/cinch_library.py', package / '__init__.py',
               'project/python/cinch_library.py', '# {}')
+    copy_text(a.files / 'publish/setup.py', out / 'setup.py', 'project/publish/setup.py', '# {}')
     strip(a.library, package / a.library.name, conf, name)
     shutil.copyfile(a.manifest, package / 'exports.json')
     common(conf, a.root, out)
@@ -210,9 +211,9 @@ def pypi(a, conf):
         # The package is the loader beside a prebuilt library and its manifest.
         'tool.setuptools': {'package-dir': {'': 'src'}, 'packages': [name], 'include-package-data': False},
         'tool.setuptools.package-data': {name: [a.library.name, 'exports.json']},
-        # Called through ctypes, the library does not depend on Python's ABI, only the
-        # platform's: `py3`, and the platform auditwheel narrows to a manylinux tag.
-        'tool.distutils.bdist_wheel': {'python-tag': 'py3', 'plat-name': f'linux_{arch}'},
+        # The platform the wheel is built for, which auditwheel narrows to a manylinux tag;
+        # setup.py makes the wheel platlib, tagged `py3-none`, since ctypes calls it.
+        'tool.distutils.bdist_wheel': {'plat-name': f'linux_{arch}'},
     }
     write(out / 'pyproject.toml', '# ' + HEADER.format(kind='pypi', source='package.toml') + '\n' + toml_lines(tables))
     dist = out / 'dist'
