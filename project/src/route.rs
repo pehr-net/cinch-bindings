@@ -96,6 +96,9 @@ fn imports(routes: Routes, sources: &[String]) -> Result<Vec<Import>, String> {
             continue;
         }
         let (params, result) = signature(symbol, declaration)?;
+        if route == "python" && (result == "Buffer" || params.iter().any(|p| p == "Buffer")) {
+            return Err(format!("the route import {symbol:?}: a Buffer is lent to Rust only; Python takes bytes as Held"));
+        }
         let import = Import { route, symbol: symbol.to_owned(), params, result };
         match found.iter().find(|i| i.symbol == import.symbol) {
             Some(i) if i.params == import.params && i.result == import.result => {}
@@ -110,7 +113,7 @@ fn imports(routes: Routes, sources: &[String]) -> Result<Vec<Import>, String> {
 fn signature(symbol: &str, declaration: &str) -> Result<(Vec<String>, String), String> {
     let wrong = |what: &str| {
         format!(
-            "the route import {symbol:?}: {what}; a route import is declared on one line, its parameters among {} or Held or Given, \
+            "the route import {symbol:?}: {what}; a route import is declared on one line, its parameters among {} or Held, Given or Buffer, \
              its effects in [...], its result one of those or Unit",
             SCALARS.join(", ")
         )
@@ -124,7 +127,7 @@ fn signature(symbol: &str, declaration: &str) -> Result<(Vec<String>, String), S
         return Err(wrong("no effect row before the result"));
     }
     let result = result.trim();
-    let known = |t: &str| SCALARS.contains(&t) || t == "Held" || t == "Given";
+    let known = |t: &str| SCALARS.contains(&t) || t == "Held" || t == "Given" || t == "Buffer";
     if !known(result) && result != "Unit" {
         return Err(wrong(&format!("the result {result} is not one the route converts")));
     }

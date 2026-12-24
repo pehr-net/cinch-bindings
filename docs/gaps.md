@@ -38,9 +38,10 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
 - **What happens:** every `py:` import is a call. No declaration names an attribute itself.
 - **Workaround in use:** `py:importlib.import_module` and `py:getattr`, the names passed as
   `py-str` values (cinch-flatbuffers `bench/routes.cinch`, `py-read`).
-- **Smallest change:** a declaration form for an attribute read without a call, such as
-  `foreign import ccall "py:=flatbuffers.packer.uoffset" uoffset: [IO] Held`, or `route/py`
-  exporting `py-attr: String -> String -> [IO] Held` (module, name).
+- **Smallest change:** a declaration form for an attribute read without a call,
+  `foreign import ccall "py:=flatbuffers.packer.uoffset" uoffset: [IO] Held`: the `=` the
+  `crates` route already reads as a value (`=PATH`, g8), so both routes name a value one
+  way. This is the intended notation.
 
 ## g5. A Rust function whose result borrows a lent buffer cannot be called by path
 
@@ -56,7 +57,7 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
 - **Smallest change:** a borrowed result scoped to the `with-bytes` callback, released when
   the callback returns. Low priority: the workaround is ordinary Rust.
 
-## g6. The `crates` route cannot lend a mutable byte buffer
+## g6. The `crates` route cannot lend a mutable byte buffer (closed)
 
 - **Needed:** any Rust API that writes into a caller's `&mut [u8]`.
   `<shake::Shake128 as ExtendableOutput>::digest_xof(&[u8], &mut [u8])`, the one-call SHAKE of
@@ -72,9 +73,13 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
   `Cursor<Vec<u8>>` (`triage/triage.cinch`), which runs zlib-rs plus flate2's adapter and a
   copy, so the competitor is a little slower than zlib-rs called directly and the record
   names it flate2. zlib-rs's calls also need g9.
-- **Smallest change:** a `with-bytes-mut` lending a Cinch `Bytes` as `&mut [u8]` for the
-  callback, its writes visible to the caller afterwards, and a result's borrow of it ending
-  with the callback (as in g5).
+- **Closed by** `Buffer`, bytes the bridge owns, lent as `&mut [u8]` or `&mut Vec<u8>`:
+  `zeroes n` makes one, a Rust call may return one, `buffer-bytes` reads the writes back
+  (docs/route-types.md, "Buffers, lent mutably"). Cinch's own bytes are never lent so: a
+  `with-bytes` view is a `Held`, which Cinch's types refuse where `Buffer` is declared
+  (refused `rust-bytes-lent-mutably`), and a `&mut [u8]` parameter declared `Held` does not
+  build (refused `rust-mut-slice-declared-held`). cinch-ml-dsa can call `digest_xof` by path;
+  cinch-compression lends a `Buffer` to its zlib-rs functions (g9).
 
 ## g7. A typed array result cannot be read as bytes
 
@@ -87,34 +92,35 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
 - **Smallest change:** `held-bytes` accepting anything `AsRef<[u8]>`, which `Array<u8, N>` and
   `[u8; N]` are.
 
-## g8. A Rust enum variant as a value
+## g8. A Rust enum variant as a value (closed)
 
 - **Needed:** ruzstd's compressor, `ruzstd::encoding::compress_to_vec(source: impl Read,
   level: CompressionLevel) -> Vec<u8>`, where `CompressionLevel` is an enum (`Uncompressed`,
   `Fastest`, `Default`, `Better`, `Best`), so a Rust-native Zstandard compressor can be timed
   beside the C one (cinch-compression).
-- **What happens:** a declaration names a function or a method by path; a unit enum variant
-  such as `ruzstd::encoding::CompressionLevel::Fastest` is neither, and no route type builds
-  one. The same holds for any API taking a fieldless enum (bzip2's `Compression` is a struct
-  with a `new`, and works).
-- **Workaround in use:** none. cinch-compression's triage times Zstandard compression against
-  the `zstd` crate (a C binding, named as a variant) and Python only, and says so.
-- **Smallest change:** a declaration form for a unit variant, as for a constant:
-  `foreign import ccall "ruzstd::encoding::CompressionLevel::Fastest" fastest: [IO] Held`,
-  the route emitting the variant as a value where it now emits a call.
+- **Closed by** the value form `=PATH`: `foreign import ccall
+  "=ruzstd::encoding::CompressionLevel::Fastest" fastest: [IO] Held` reads the variant, and any
+  constant (`=i64::MAX` as `I64`), with no parameters, converted as a result
+  (docs/route-types.md, "The declaration"; types `=i64::MAX`, `=Ordering::Less`).
 
 ## g9. A plain struct with public fields and no constructor, and a tuple result
 
-- **Needed:** zlib-rs's `InflateConfig { window_bits }` and `DeflateConfig`, plain structs
-  with public fields and no constructor taking them, passed to `decompress_slice` and
-  `compress_slice` (g6), whose result is a tuple of a borrowed slice and an enum
-  (cinch-compression).
-- **What happens:** there is no path to call; `Default::default` gives only window bits 15.
-  A tuple result has no route type.
-- **Workaround in use:** flate2, as under g6.
-- **Smallest change:** a struct literal for a plain struct whose fields are all route types,
-  such as `foreign import ccall "zlib_rs::inflate::InflateConfig{window_bits}" inflate-config:
-  I32 -> [IO] Held`; and a tuple result coming back as a `Held` with accessors by position.
+- **Needed:** zlib-rs's one-shot `zlib_rs::inflate::decompress_slice(output: &mut [u8], input:
+  &[u8], config: InflateConfig) -> (&mut [u8], ReturnCode)` and `deflate::compress_slice`, for
+  cinch-compression: `InflateConfig { window_bits }` and `DeflateConfig` are plain structs with
+  public fields and no constructor taking them, and the result is a tuple whose slice borrows
+  the output buffer.
+- **What happens:** there is no path to call for the struct; `Default::default` gives only
+  window bits 15. A tuple result has no route type, and a slice borrowing a lent `Buffer`
+  cannot be held (as in g5).
+- **Workaround in use:** two plain functions in cinch-compression's `competitors/`, idiomatic
+  zlib-rs use: the config built, the one-shot call made into a `Buffer` the route lends (g6),
+  the written length returned. A record timing zlib-rs says its timings include them.
+- **Smallest change, waiting for a second consumer:** a struct literal form,
+  `"zlib_rs::inflate::InflateConfig{window_bits}"` declared `I32 -> [IO] Held` (`{a, ..}`
+  filling the rest from `Default`), and a tuple result read by position, a borrowed slice of
+  a `Buffer` argument as its length. With one consumer, whose wrapper is ordinary Rust, the
+  route waits.
 
 ## g10. A slice of slices cannot be lent
 

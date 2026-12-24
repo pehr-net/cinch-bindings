@@ -1,0 +1,20 @@
+-- | A route import refused when it is built (`expect`) or stopped when it runs
+-- (`expect-run`): `infra/stage3.py routes` builds each file here and passes when the build or
+-- the run fails with a message holding the text below, which names the import.
+--
+-- A Rust `&mut [u8]` parameter declared `Held`: a `Held` may view Cinch's own bytes, so the
+-- bridge refuses to lend one mutably as bytes; such a parameter is declared `Buffer`.
+--
+-- expect: a `Held` cannot be lent as `&mut [u8]`
+
+import data/core
+import data/machine
+import route/held
+
+foreign import ccall "<[u8]>::fill" fill: Held -> U8 -> [IO] Unit
+
+main: [IO] Int
+main = do
+  b <- zeroes 3
+  _ <- release-buffer b
+  0

@@ -28,8 +28,12 @@ foreign import ccall "py:json.dumps(indent=, **)" dumps: Held -> I64 -> Held -> 
 ```
 
 The symbol names the function: a Rust path, or `py:` and a dotted Python name (`py:.name` is
-a method of the first argument; a name no module holds is a builtin, `py:int`). The declared
-Cinch types choose each conversion. The symbol may end in:
+a method of the first argument; a name no module holds is a builtin, `py:int`). A Rust
+symbol `=PATH` names a value rather than a function: a constant or a unit enum variant,
+declared with no parameters and converted as a result (`"=i64::MAX" m: [IO] I64`,
+`"=std::cmp::Ordering::Less" less: [IO] Held`; types `=i64::MAX`, `=Ordering::Less`; refused
+`rust-value-with-parameters`). The declared Cinch types choose each conversion. The symbol may
+end in:
 
 - **`(LIST)`**. For Python it binds the trailing parameters, in order, to keywords (`name=`), a
   sequence spread as positional arguments (`*`) or a mapping spread as keywords (`**`, last).
@@ -39,7 +43,7 @@ Cinch types choose each conversion. The symbol may end in:
   function read once as `I64` and once as `Held` (`py:operator.getitem~i64`).
 
 A declaration is one line. Parameters are among `I8` to `I64`, `U8` to `U64`, `Isize`,
-`Usize`, `F32`, `F64`, `Held`, `Given`; the result is one of those or `Unit`.
+`Usize`, `F32`, `F64`, `Held`, `Given`, `Buffer` (Rust only); the result is one of those or `Unit`.
 
 ## Cinch to Rust (`crates`)
 
@@ -90,6 +94,24 @@ A `Given` parameter (`g <- give h`, then the call) takes the value by value and 
 
 `give` is an action, so it is bound before the call (`g <- give h`), or wrapped:
 `give-to (\g -> into-bytes g) t` in routes/types.cinch.
+
+### Buffers, lent mutably
+
+A `Buffer` parameter is lent `&mut` for the call: bytes the bridge owns, which the Rust
+function writes and the program reads afterwards (`buffer-bytes`). `zeroes n` makes one of
+`n` zero bytes; a Rust call declared to return `Buffer` gives its `Vec<u8>` as one.
+`release-buffer` drops it.
+
+| Rust parameter | the `Buffer` holds | construct it with | test |
+|---|---|---|---|
+| `&mut [u8]` | a `Vec<u8>` | `zeroes n`, or a call's `Buffer` result | types `<[u8]>::copy_from_slice`, `<[u8]>::fill` |
+| `&mut Vec<u8>` | a `Vec<u8>` | as above | types `Vec::<u8>::new and push` |
+
+Cinch's own bytes are never lent mutably. Cinch treats them as immutable, and a view of
+them (`with-bytes`) is a `Held`, which Cinch's types refuse where a `Buffer` is declared
+(refused `rust-bytes-lent-mutably`). A Rust `&mut [u8]` parameter declared `Held` fails to
+build, saying to declare it `Buffer` (refused `rust-mut-slice-declared-held`). The Python
+route takes no `Buffer`: Python receives bytes as `Held`.
 
 ### Building a Rust value from Cinch
 

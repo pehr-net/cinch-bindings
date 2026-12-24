@@ -8,6 +8,12 @@
 -- (`failed-i64` for `I64`), and keeps its error for `route-error`. The program releases each
 -- `Held` it gets (`release`); a view is released by the helper that made it. `held-none` is
 -- an empty `Held` made on purpose: Python's `None`, and `None` to a Rust `Option` parameter.
+--
+-- A `Buffer` is bytes the bridge owns, for a Rust call to write: a parameter declared
+-- `Buffer` is lent as `&mut [u8]` (or `&mut Vec<u8>`). `zeroes` makes one, a Rust call may
+-- return one, `buffer-bytes` reads it and `release-buffer` drops it. Cinch's own bytes are
+-- never lent mutably: a view (`with-bytes`) is a `Held`, which Cinch's types refuse where a
+-- `Buffer` is declared, so a program cannot write into a value it treats as immutable.
 -- Python's own values (lists, dicts, keywords left out) are built with `route/py`.
 
 import data/bytes
@@ -17,10 +23,11 @@ import data/nat
 import data/option
 import data/string
 
-export Held, Given, held-ok, give, release, with-text, with-bytes, held-text, held-bytes, held-none, route-error, failed-i64
+export Held, Given, Buffer, zeroes, buffer-bytes, release-buffer, held-ok, give, release, with-text, with-bytes, held-text, held-bytes, held-none, route-error, failed-i64
 
 opaque type Held: Type
 opaque type Given: Type
+opaque type Buffer: Type
 
 foreign import ccall "cinch_route::view_text" view-text: I64 -> I64 -> [IO] Held
 foreign import ccall "cinch_route::view_bytes" view-bytes: I64 -> I64 -> [IO] Held
@@ -31,6 +38,8 @@ foreign import ccall "cinch_route::error_len" error-len: [IO] I64
 foreign import ccall "cinch_route::text_len" text-len: Held -> [IO] I64
 foreign import ccall "cinch_route::bytes_len" bytes-len: Held -> [IO] I64
 foreign import ccall "cinch_route::none" held-none: [IO] Held
+foreign import ccall "cinch_route::zeroes" zeroes: I64 -> [IO] Buffer
+foreign import ccall "cinch_route::buffer_held" buffer-held: Buffer -> [IO] Held
 foreign import ccall "cinch_route::out_copy" out-copy: I64 -> I64 -> [IO] Unit
 
 -- | What an `I64` route import returns when its call failed or gave nothing.
@@ -95,6 +104,18 @@ held-bytes: Held -> [IO] Option Bytes
 held-bytes h = do
   n <- bytes-len h
   take-bytes n
+
+-- | The bytes `b` holds, as written by the calls it was lent to; None when it holds none.
+buffer-bytes: Buffer -> [IO] Option Bytes
+buffer-bytes b = do
+  h <- buffer-held b
+  held-bytes h
+
+-- | Drop the bytes `b` holds.
+release-buffer: Buffer -> [IO] Unit
+release-buffer b = do
+  h <- buffer-held b
+  release h
 
 -- | The error the last failed call kept, once: the next call reports the next error.
 route-error: [IO] Option String

@@ -15,7 +15,9 @@
 //! import does is in cinch-route's fixed macros and traits.
 //!
 //! The symbol is read as `TARGET`, `TARGET(LIST)`, either followed by `~tag`, which is
-//! dropped. For Python, LIST binds the trailing parameters in order: `name=` to a keyword,
+//! dropped. A Rust TARGET of `=PATH` names a value rather than a function: a constant or a
+//! unit enum variant (`=u64::MAX`, `=std::cmp::Ordering::Less`), read with no parameters and
+//! converted as a call's result. For Python, LIST binds the trailing parameters in order: `name=` to a keyword,
 //! `*` to a sequence spread as positional arguments, `**` to a mapping spread as keywords.
 //! For Rust, LIST gives one Rust type per parameter, `_` where the function's own parameter
 //! type decides. A symbol that does not read this way is a `compile_error!` naming it.
@@ -62,6 +64,18 @@ fn import(line: &str) -> Result<TokenStream, String> {
     body.extend([TokenTree::Literal(Literal::string(symbol)), punct(',')]);
     let mut signature = TokenStream::new();
     let name = match route {
+        "rust" if target.starts_with('=') => {
+            let value = &target[1..];
+            if !types.is_empty() || list.is_some() {
+                return Err(wrong("a value takes no parameters".into()));
+            }
+            let path: TokenStream = value.parse().map_err(|_| wrong(format!("{value:?} is not a Rust path")))?;
+            let mut closure = TokenStream::new();
+            closure.extend([joint('|'), punct('|')]);
+            closure.extend(path);
+            body.extend([TokenTree::Group(Group::new(Delimiter::Parenthesis, closure))]);
+            "rust_import"
+        }
         "rust" => {
             let path: TokenStream = target.parse().map_err(|_| wrong(format!("{target:?} is not a Rust path")))?;
             let hints: Vec<TokenStream> = match list {

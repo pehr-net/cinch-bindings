@@ -40,6 +40,11 @@
 //!   pointer.
 //! - **`Given`** gives the held value away ([`Take`]): the parameter takes it by value and the
 //!   `Held` is left empty. A view given becomes an owned `String`, `Vec<u8>` or `PathBuf`.
+//! - **`Buffer`** is bytes the bridge owns, lent mutably ([`LendMut`]) as `&mut [u8]` or
+//!   `&mut Vec<u8>`, the call's writes kept for the program to read (`buffer-bytes`). It is
+//!   made by `zeroes` or returned by a Rust call declared to give one, never from Cinch's own
+//!   bytes: Cinch's bytes are immutable, so no call writes them, and a `Held` (a view among
+//!   them) is a different Cinch type, refused where a `Buffer` is declared. Rust route only.
 //!
 //! Python arguments convert by [`py::ToPy`], results by [`py::FromPy`]. A program releases
 //! each `Held` it gets (`release`); a view is released by the helper that made it.
@@ -157,6 +162,10 @@ fn mismatch(kind: &str, want: &str) -> ! {
 }
 
 /// A `Held` argument lent to a Rust parameter.
+#[diagnostic::on_unimplemented(
+    message = "a `Held` cannot be lent as `{Self}`",
+    note = "a `&mut [u8]` parameter is declared `Buffer` (route/held's `zeroes`), never `Held`: a `Held` may view Cinch's own bytes, which no call writes"
+)]
 pub trait Lend<'a>: Sized {
     fn lend(h: Held) -> Self;
 }
@@ -226,6 +235,60 @@ impl<'a> Lend<'a> for &'a Path {
         use std::os::unix::ffi::OsStrExt;
         Path::new(std::ffi::OsStr::from_bytes(lent_bytes(h, "a path")))
     }
+}
+
+/// A `Buffer` argument: bytes the bridge owns, lent mutably to the Rust parameter. A
+/// `Buffer` is only ever a `Vec<u8>` the route made (`zeroes`) or a Rust call returned, never
+/// a view of Cinch's bytes, which Cinch treats as immutable: Cinch's types keep a `Held`, and
+/// so every `with-bytes` view, out of a `Buffer` parameter.
+#[diagnostic::on_unimplemented(
+    message = "a `Buffer` cannot be lent as `{Self}`",
+    note = "a `Buffer` parameter is a `&mut [u8]` or a `&mut Vec<u8>`"
+)]
+pub trait LendMut<'a>: Sized {
+    fn lend_mut(h: Held) -> Self;
+}
+
+fn lent_vec<'a>(h: Held) -> &'a mut Vec<u8> {
+    note(h, true);
+    let (value, kind) = held_value(h);
+    match value.as_deref_mut() {
+        Some(v) if v.is::<View>() => fatal("a view of Cinch's bytes was lent as a Buffer"),
+        Some(v) => v.downcast_mut::<Vec<u8>>().unwrap_or_else(|| mismatch(kind, "a byte buffer")),
+        None => fatal("an argument holds nothing: it was given away, or the call that returned it failed (route-error)"),
+    }
+}
+
+impl<'a> LendMut<'a> for &'a mut [u8] {
+    fn lend_mut(h: Held) -> Self {
+        lent_vec(h).as_mut_slice()
+    }
+}
+
+impl<'a> LendMut<'a> for &'a mut Vec<u8> {
+    fn lend_mut(h: Held) -> Self {
+        lent_vec(h)
+    }
+}
+
+/// A `Buffer` of `n` zero bytes; an empty one, the reason kept for `route-error`, when `n` is
+/// negative.
+#[unsafe(export_name = "cinch_route::zeroes")]
+pub extern "C" fn zeroes(n: i64) -> Held {
+    match usize::try_from(n) {
+        Ok(n) => hold(vec![0u8; n]),
+        Err(_) => {
+            set_error(format!("zeroes: a negative length, {n}"));
+            empty()
+        }
+    }
+}
+
+/// A `Buffer` as a `Held`, to read or release it: the same pointer, read-only from then on in
+/// Cinch's types.
+#[unsafe(export_name = "cinch_route::buffer_held")]
+pub extern "C" fn buffer_held(h: Held) -> Held {
+    h
 }
 
 /// A `Given` argument: the held value, taken by the Rust parameter.
@@ -493,6 +556,7 @@ macro_rules! c_type {
     (Unit) => { () };
     (Held) => { $crate::Held };
     (Given) => { $crate::Held };
+    (Buffer) => { $crate::Held };
 }
 
 #[doc(hidden)]
@@ -500,6 +564,7 @@ macro_rules! c_type {
 macro_rules! rust_arg {
     (Held, $a:ident) => { $crate::Lend::lend($a) };
     (Given, $a:ident) => { $crate::Take::take($a) };
+    (Buffer, $a:ident) => { $crate::LendMut::lend_mut($a) };
     ($t:ident, $a:ident) => { $crate::FromC::<$crate::c_type!($t)>::from_c($a) };
 }
 
@@ -515,6 +580,7 @@ macro_rules! rust_ret {
         (&$crate::spec::Ret::new($r)).held()
     }};
     (Given, $r:ident) => { $crate::rust_ret!(Held, $r) };
+    (Buffer, $r:ident) => { $crate::rust_ret!(Held, $r) };
     ($t:ident, $r:ident) => { $crate::IntoC::<$crate::c_type!($t)>::into_c($r) };
 }
 

@@ -58,6 +58,18 @@ foreign import ccall "std::vec::Vec::<i64>::new" vec-new: [IO] Held
 foreign import ccall "std::vec::Vec::<i64>::push" vec-push: Held -> I64 -> [IO] Unit
 foreign import ccall "std::vec::Vec::<i64>::len" vec-len: Held -> [IO] I64
 foreign import ccall "<std::vec::Vec<i64> as std::ops::Index<usize>>::index" vec-at: Held -> I64 -> [IO] I64
+
+-- Cinch to Rust and back: buffers, lent mutably.
+foreign import ccall "<[u8]>::copy_from_slice" copy-into: Buffer -> Held -> [IO] Unit
+foreign import ccall "<[u8]>::fill" fill: Buffer -> U8 -> [IO] Unit
+foreign import ccall "std::vec::Vec::<u8>::new" bytes-vec-new: [IO] Buffer
+foreign import ccall "std::vec::Vec::<u8>::push" bytes-push: Buffer -> U8 -> [IO] Unit
+
+-- Rust to Cinch: values, a constant and a unit enum variant read by `=PATH`.
+foreign import ccall "=i64::MAX" i64-max: [IO] I64
+foreign import ccall "=std::cmp::Ordering::Less" ordering-less: [IO] Held
+foreign import ccall "i64::cmp" i64-cmp: Held -> Held -> [IO] Held
+foreign import ccall "<std::cmp::Ordering as std::cmp::PartialEq>::eq" ordering-eq: Held -> Held -> [IO] I64
 foreign import ccall "std::collections::HashMap::<std::string::String, i64>::new" map-new: [IO] Held
 foreign import ccall "std::collections::HashMap::<std::string::String, i64>::insert" map-insert: Held -> Given -> I64 -> [IO] I64
 foreign import ccall "std::collections::HashMap::<std::string::String, i64>::get(_, &str)" map-get: Held -> Held -> [IO] I64
@@ -546,10 +558,56 @@ python-keywords = do
   _ <- release no
   total [a1, b1, b2, c2, d2, e1, e2, f2, g2, h2, h3, i2, j2, k2, k3, l2, m1, n2, o2, o3]
 
+-- | Buffers: bytes the bridge owns, lent mutably as `&mut [u8]` and `&mut Vec<u8>`, the
+-- calls' writes read back. Cinch's own bytes are never lent so (refused
+-- `rust-bytes-lent-mutably`, `rust-mut-slice-declared-held`).
+rust-buffer: [IO] Int
+rust-buffer = do
+  b <- zeroes 3
+  _ <- with-bytes (string-to-bytes "abc") (\v -> copy-into b v)
+  a <- buffer-bytes b
+  a1 <- is-true "rust &mut [u8] lent from zeroes, beside a lent &[u8]: <[u8]>::copy_from_slice" (a == Some (string-to-bytes "abc"))
+  _ <- fill b 7
+  c <- buffer-bytes b
+  _ <- release-buffer b
+  c1 <- is-true "rust &mut [u8] and a U8: <[u8]>::fill" (c == Some (bytes-from-u8s [7, 7, 7]))
+  v <- bytes-vec-new
+  _ <- bytes-push v 9
+  _ <- bytes-push v 8
+  d <- buffer-bytes v
+  _ <- release-buffer v
+  d1 <- is-true "rust Vec<u8> result as a Buffer, then &mut Vec<u8>: Vec::<u8>::new and push" (d == Some (bytes-from-u8s [9, 8]))
+  e <- zeroes (wrapping-sub-i64 0 1)
+  e1 <- buffer-bytes e
+  _ <- release-buffer e
+  e2 <- is-true "zeroes of a negative length holds nothing" (e1 == None)
+  e3 <- is-error "its error kept" "negative length"
+  total [a1, c1, d1, e2, e3]
+
+-- | Values: a constant and a unit enum variant, each named by `=PATH` and read as a result.
+rust-values: [IO] Int
+rust-values = do
+  m <- i64-max
+  m1 <- is-i64 "rust constant by =PATH, as I64: =i64::MAX" 9223372036854775807 m
+  less <- ordering-less
+  x <- hold-i64 1
+  y <- hold-i64 2
+  c <- i64-cmp x y
+  e <- ordering-eq c less
+  _ <- release c
+  _ <- release y
+  _ <- release x
+  _ <- release less
+  e1 <- is-i64 "rust unit enum variant by =PATH, as Held, compared with a call's: =std::cmp::Ordering::Less" 1 e
+  total [m1, e1]
+
 main: [IO] Int
 main = do
   a <- rust-scalars
-  b <- rust-held
+  b0 <- rust-buffer
+  b1 <- rust-held
+  b2 <- rust-values
+  let b = b0 + b1 + b2
   c <- rust-crates
   d <- python-values
   e <- python-keywords
