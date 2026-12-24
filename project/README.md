@@ -427,6 +427,12 @@ function is refused by rustc, so it is called through a safe function of a crate
   and kept. Packages are those installed beside the interpreter: on the VMs, Debian's.
 - **`route/held` joins the program's sources** from `route/cinch`, after the program's own
   root.
+- **The driver's route sources must be the run's.** The driver reads `route/` from where it
+  was built, while a crates manifest under the root reaches `project/route/bridge.rs` there.
+  So when the root holds a `project/route/` that is not the driver's own, the two must hold
+  the same files byte for byte (a `target/` directory aside); otherwise the build is
+  refused, naming both directories and the first file that differs, and the fix is to
+  rebuild cinch-project from the run's `project/`.
 
 A build whose imports changed recompiles only the bridge crate itself, about 1 s on cincha;
 its crates are built once per output directory. Each call through a route costs what its

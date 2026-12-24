@@ -58,6 +58,61 @@ pub fn cinch_root() -> PathBuf {
     home().join("cinch")
 }
 
+/// Refuse a run whose root ships a cinch-bindings `project/route/` that differs from the one
+/// this driver reads. The driver reads its route sources from where it was built, while a
+/// crates manifest under the root (`../../project/route/bridge.rs`) reads the root's, so a
+/// driver built from another cinch-bindings would join two versions of one route in one
+/// program. A root without `project/route/`, or whose `project/route/` is the driver's own,
+/// passes.
+pub fn check_current(root: &Path) -> Result<(), String> {
+    let shipped = root.join("project/route");
+    match differs(&home(), &shipped) {
+        None => Ok(()),
+        Some(file) => Err(format!(
+            "--route: this driver reads its route sources from {}, and the run's project/route at {} \
+             differs from them ({file}): the driver was built from another cinch-bindings. \
+             Rebuild cinch-project from this run's project/.",
+            home().display(),
+            shipped.display()
+        )),
+    }
+}
+
+/// The first file, by path relative to both, that one tree holds and the other lacks or holds
+/// with other bytes; None when `shipped` is no directory or is `own` itself. A directory named
+/// `target` is a build's output, not a source, and is skipped.
+fn differs(own: &Path, shipped: &Path) -> Option<String> {
+    let (Ok(a), Ok(b)) = (own.canonicalize(), shipped.canonicalize()) else { return None };
+    if a == b || !b.is_dir() {
+        return None;
+    }
+    let (left, right) = (tree(&a), tree(&b));
+    let mut names: Vec<&PathBuf> = left.keys().chain(right.keys()).collect();
+    names.sort();
+    names.dedup();
+    names.into_iter().find(|n| left.get(*n) != right.get(*n)).map(|n| n.display().to_string())
+}
+
+/// Every file under `dir`, keyed by its path relative to `dir`, with its bytes.
+fn tree(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(d) = pending.pop() {
+        let Ok(entries) = fs::read_dir(&d) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                if entry.file_name() != "target" {
+                    pending.push(path);
+                }
+            } else if let (Ok(rel), Ok(bytes)) = (path.strip_prefix(dir), fs::read(&path)) {
+                files.insert(rel.to_path_buf(), bytes);
+            }
+        }
+    }
+    files
+}
+
 /// The Cinch types a route import may declare, as cinch-route's `c_type!` names them.
 const SCALARS: &[&str] = &["I64", "U64", "I32", "U32", "I16", "U16", "I8", "U8", "Isize", "Usize", "F64", "F32"];
 
@@ -264,4 +319,53 @@ pub fn bridge(routes: Routes, manifest: Option<&Path>, sources: &[String], out: 
         merged.display()
     );
     Ok([s(&merged)].into_iter().chain(libs).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::differs;
+    use std::{fs, path::PathBuf};
+
+    /// A fresh directory under the system's temporary directory, named for the test.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("cinch-route-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("cinch/route")).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_same_tree_and_a_missing_one_pass() {
+        let own = scratch("same");
+        fs::write(own.join("cinch/route/held.cinch"), "module route/held\n").unwrap();
+        assert_eq!(differs(&own, &own), None);
+        assert_eq!(differs(&own, &own.join("absent")), None);
+        fs::remove_dir_all(own).unwrap();
+    }
+
+    #[test]
+    fn an_equal_copy_passes_and_its_build_output_is_ignored() {
+        let (own, shipped) = (scratch("own-eq"), scratch("ship-eq"));
+        for d in [&own, &shipped] {
+            fs::write(d.join("cinch/route/held.cinch"), "module route/held\n").unwrap();
+        }
+        fs::create_dir_all(shipped.join("default/target")).unwrap();
+        fs::write(shipped.join("default/target/x"), "built").unwrap();
+        assert_eq!(differs(&own, &shipped), None);
+        fs::remove_dir_all(own).unwrap();
+        fs::remove_dir_all(shipped).unwrap();
+    }
+
+    #[test]
+    fn a_changed_or_added_file_is_named() {
+        let (own, shipped) = (scratch("own-ne"), scratch("ship-ne"));
+        fs::write(own.join("cinch/route/held.cinch"), "old\n").unwrap();
+        fs::write(shipped.join("cinch/route/held.cinch"), "new\n").unwrap();
+        assert_eq!(differs(&own, &shipped).as_deref(), Some("cinch/route/held.cinch"));
+        fs::write(shipped.join("cinch/route/held.cinch"), "old\n").unwrap();
+        fs::write(shipped.join("bridge.rs"), "").unwrap();
+        assert_eq!(differs(&own, &shipped).as_deref(), Some("bridge.rs"));
+        fs::remove_dir_all(own).unwrap();
+        fs::remove_dir_all(shipped).unwrap();
+    }
 }

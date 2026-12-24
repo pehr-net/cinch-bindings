@@ -297,6 +297,9 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     let base = if a.opt > 0 && a.scalar_imports { base.import_scalars(&clang)? } else { base };
     let base_names = base_modules(&stage.join("base.cpk"))?;
     let stdlib = stage.join("../../../packages/stdlib");
+    if a.routes.any() {
+        route::check_current(&root)?;
+    }
     let route_root = a.routes.any().then(route::cinch_root);
     let files = project_files(&root, route_root.as_deref(), &stdlib, &base_names, &entry)?;
     let files_sources: Vec<String> = files.values().map(|b| String::from_utf8_lossy(b).into_owned()).collect();
