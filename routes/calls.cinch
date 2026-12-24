@@ -13,17 +13,19 @@
 --
 -- Exit status: 0 every answer right; otherwise the number of the first check that failed.
 
-import arrow/array (Batch, Table, TInt, arr-from-ints, field)
+import arrow/array (Batch, TInt, Table, arr-from-ints, field)
 import arrow/buf (i64-text)
 import arrow/ipc (ipc-write)
 import data/bytes as bytes
 import data/bool as bool
+import data/bool (not)
 import data/core as core
 import data/list as list
 import data/machine as machine
 import data/nat as nat
 import data/option as option
 import data/string as string
+import data/string (String)
 import route/held (Given, Held, give, held-ok, held-text, release, route-error, with-bytes, with-text)
 
 -- crates: memchr, regex, the standard library, and competitors/ (ours).

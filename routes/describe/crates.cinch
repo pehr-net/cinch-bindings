@@ -7,11 +7,13 @@
 
 import arrow/buf (i64-text)
 import data/bool as bool
+import data/bool (not)
 import data/core as core
 import data/list as list
 import data/machine as machine
 import data/option as option
 import data/string as string
+import data/string (String)
 import route/held (Given, Held, give, held-ok, held-text, release, route-error, with-text)
 
 -- scratch/describe/crates-semver-1.0.28.md

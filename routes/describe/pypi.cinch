@@ -16,6 +16,7 @@ import data/machine as machine
 import data/option as option
 import data/result as result
 import data/string as string
+import data/string (String)
 import effect/process as process
 import route/held (Held, held-text, release, with-text)
 import route/py (kw-i64, kwargs, omit, py-bool)

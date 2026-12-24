@@ -18,6 +18,7 @@ import data/core as core
 import data/list as list
 import data/machine as machine
 import data/string as string
+import data/string (String)
 import route/held (Held, held-none, release, with-bytes, with-text)
 
 export omit, py-bool, py-int, py-float, py-str, py-bytes, py-list-i64, py-list-f64, py-list-text, py-list-held, py-tuple

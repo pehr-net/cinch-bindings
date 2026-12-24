@@ -5,7 +5,7 @@
 ; Stage 3 compiles every program to count references, and its `main` tells the runtime so
 ; (`cinch_reclaim_enable`) before anything else; the runtime then reclaims task bodies and
 ; results. A program's other start-up steps stay with `main`: argv (a library's
-; `process-args` is empty), the guarded program thread and the startup pool (an export runs
+; `process/args` is empty), the guarded program thread and the startup pool (an export runs
 ; on its caller's thread and stack). project/README.md, "Library mode", states the rule a
 ; caller keeps.
 

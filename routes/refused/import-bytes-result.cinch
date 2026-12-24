@@ -1,0 +1,12 @@
+-- | An import's `Bytes` result: only an export's result crosses as an owned handle, since a C
+-- function cannot make a Cinch value. `infra/stage3.py routes` builds this file and passes
+-- when Stage 3 refuses it.
+--
+-- expect: Bytes has no C representation at the foreign boundary
+
+import data/core as core
+
+foreign import ccall "ext_bytes" ext-bytes: I64 -> [IO] Bytes
+
+main: [IO] Int
+main = let b = ext-bytes 1 in 0

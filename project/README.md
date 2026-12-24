@@ -56,7 +56,7 @@ What the build does:
 Cinch `main` sets up, a library gets the reference-counting switch, at load; the rest stays
 with `main`:
 
-- `process-args` is empty: there is no argv.
+- `process/args` is empty: there is no argv.
 - There is no guarded program thread. A Cinch `main` runs on a thread with a large reserved
   stack, where overflowing it is exit 73; an export runs on the caller's stack, where deep
   recursion overflows it as a C function's would. cinch-arrow's reader recurses only as

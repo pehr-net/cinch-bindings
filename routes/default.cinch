@@ -7,6 +7,7 @@
 -- Exit status: 0 every answer right; otherwise the number of the first check that failed.
 
 import data/bool as bool
+import data/bool (not)
 import data/core as core
 import data/machine as machine
 import data/option as option

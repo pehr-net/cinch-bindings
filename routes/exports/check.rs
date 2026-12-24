@@ -30,6 +30,19 @@ fn main() {
     put("byte_sum(\"\")", route_exports::byte_sum("").to_string(), "0");
     put("chars(\"h\u{e9}llo\")", route_exports::chars("h\u{e9}llo").to_string(), "5");
     put("chars(b\"\\xff\")", route_exports::chars([0xffu8]).to_string(), "-1");
+    put("reversed(\"abc\")", format!("{:?}", route_exports::reversed("abc")), "[99, 98, 97]");
+    put("reversed(\"\")", format!("{:?}", route_exports::reversed("")), "[]");
+    let big: Vec<u8> = (0..400).flat_map(|_| 0..=255u8).collect();
+    put("reversed(100000 bytes)", (0..50).map(|_| route_exports::reversed(&big).len()).sum::<usize>().to_string(), "5120000");
+    put("echo(\"abc\")", format!("{:?}", route_exports::echo("abc")), "[97, 98, 99]");
+    put("echo(\"\")", format!("{:?}", route_exports::echo("")), "[]");
+    let mib = vec![0u8; 1 << 20];
+    put("echo(1 MiB) x20", (0..20).map(|_| route_exports::echo(&mib).len()).sum::<usize>().to_string(), "20971520");
+    put("pick(true, \"ab\", \"cde\")", format!("{:?}", route_exports::pick(true, "ab", "cde")), "[97, 98]");
+    put("pick(false, \"ab\", \"cde\")", format!("{:?}", route_exports::pick(false, "ab", "cde")), "[99, 100, 101]");
+    put("both(true, true)", route_exports::both(true, true).to_string(), "true");
+    put("both(true, false)", route_exports::both(true, false).to_string(), "false");
+    put("flip(false)", route_exports::flip(false).to_string(), "true");
     let mut wrong = false;
     for (name, got, want) in &lines {
         println!("{name} {got}");
@@ -38,5 +51,7 @@ fn main() {
             wrong = true;
         }
     }
+    // Under CINCH_LEAK_CHECK=1 this writes the runtime's `cinch-leak:` line.
+    wrong |= !route_exports::leak_check();
     std::process::exit(i32::from(wrong));
 }

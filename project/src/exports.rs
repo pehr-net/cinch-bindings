@@ -8,6 +8,12 @@
 //! and the parameter names from the first equation of `name` (`name p q =`). A type the
 //! routes cannot pass yet (an aggregate, an opaque handle) has no C type in the manifest, and a
 //! loader refuses that export, naming it.
+//!
+//! A `Bytes` result has the C type `bytes`: the export returns the value's own handle, which the
+//! caller owns. The loader copies its contents out through the library's `bytes_len` and
+//! `bytes_data` and then releases it with `drop`. Those and `leak_check`, the runtime's leak
+//! check at exit, are the runtime entry points a library keeps, which the manifest names under
+//! `runtime` (`runtime_symbols`).
 use cinch_bootstrap::json::{self, Json};
 
 /// One C parameter or result: the Cinch type as written and its C type, if the routes pass it.
@@ -18,6 +24,9 @@ pub struct Slot {
 
 /// One argument a Rust or Python caller passes: `bytes` is two C parameters, a `RawPtr U8`
 /// and the integer after it, its length; every other kind is one parameter of that C type.
+/// `out` is the same two C parameters named `out` and `cap`: a buffer the caller lends for the
+/// result (cinch-bindings' route/lent), which the loader and the macro supply themselves, so
+/// a Rust or Python caller passes nothing for it and gets the bytes back.
 pub struct Arg {
     pub name: String,
     pub kind: &'static str,
@@ -55,6 +64,7 @@ fn c_type(ty: &str) -> Option<&'static str> {
         "U64" | "Usize" => "u64",
         "F32" => "f32",
         "F64" => "f64",
+        "Bool" => "bool",
         "RawPtr" | "Ptr" | "MaybeNull" | "Borrowed" => "ptr",
         "()" | "Unit" => "void",
         _ => return None,
@@ -129,20 +139,38 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
         }
         let mut parts = arrows(&ty);
         let result = parts.pop().unwrap_or_default();
-        // A Unit parameter is no C parameter (`answer: () -> I64` takes none).
-        let params: Vec<Slot> = parts
-            .into_iter()
-            .filter(|p| c_type(p) != Some("void"))
-            .map(|p| Slot { c: c_type(&p), cinch: p })
-            .collect();
+        // A Unit parameter is no C parameter (`answer: () -> I64` takes none). A `Bytes`
+        // parameter is two, C's pointer and length, which the export copies in (Patch Series
+        // 0062). `owner[i]` is the Cinch parameter C parameter `i` belongs to.
         let names = parameter_names(sources, &cinch);
-        let name_of = |i: usize| names.get(i).cloned().unwrap_or_else(|| format!("a{i}"));
+        let mut params: Vec<Slot> = vec![];
+        let mut owner: Vec<usize> = vec![];
+        for (k, p) in parts.into_iter().filter(|p| c_type(p) != Some("void")).enumerate() {
+            if p == "Bytes" {
+                params.push(Slot { c: Some("ptr"), cinch: "RawPtr U8".to_owned() });
+                params.push(Slot { c: Some("i64"), cinch: "I64".to_owned() });
+                owner.extend([k, k]);
+            } else {
+                params.push(Slot { c: c_type(&p), cinch: p });
+                owner.push(k);
+            }
+        }
+        let name_of = |i: usize| {
+            let k = owner.get(i).copied().unwrap_or(i);
+            let base = names.get(k).cloned().unwrap_or_else(|| format!("a{k}"));
+            // The length half of a `Bytes` parameter: its own name, never `cap`.
+            if i > 0 && owner.get(i - 1) == Some(&k) { format!("{base}_len") } else { base }
+        };
         let mut args = vec![];
         let mut i = 0;
         while i < params.len() {
             let byte_ptr = params[i].cinch.split_whitespace().collect::<Vec<_>>() == ["RawPtr", "U8"];
             let int_next = params.get(i + 1).and_then(|p| p.c).is_some_and(|c| c.starts_with('i') || c.starts_with('u'));
-            if byte_ptr && int_next {
+            let out_cap = name_of(i) == "out" && name_of(i + 1) == "cap";
+            if byte_ptr && int_next && out_cap {
+                args.push(Arg { name: name_of(i), kind: "out", params: vec![i, i + 1] });
+                i += 2;
+            } else if byte_ptr && int_next {
                 args.push(Arg { name: name_of(i), kind: "bytes", params: vec![i, i + 1] });
                 i += 2;
             } else {
@@ -156,11 +184,35 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
             declared: ty,
             params,
             args,
-            result: Slot { c: c_type(&result), cinch: result },
+            result: Slot { c: if result == "Bytes" { Some("bytes") } else { c_type(&result) }, cinch: result },
         });
     }
     out.sort_by(|a, b| a.symbol.cmp(&b.symbol));
     out
+}
+
+/// Whether any export returns `Bytes`, so the library must keep the runtime entry points that
+/// read and release one.
+pub fn returns_bytes(exports: &[Export]) -> bool {
+    exports.iter().any(|e| e.result.c == Some("bytes"))
+}
+
+/// The runtime entry points a library keeps, each as its role, as the runtime names it and as
+/// the library exports it: the leak check always (`cinch_exit_check`, which under
+/// `CINCH_LEAK_CHECK=1` writes the `cinch-leak:` line and returns nonzero on a leak), and the
+/// three that read and release a `Bytes` when an export returns one. The library's own prefix
+/// keeps two Cinch libraries in one program from defining the same global symbol.
+pub fn runtime_symbols(stem: &str, exports: &[Export]) -> Vec<(&'static str, &'static str, String)> {
+    let library = stem.replace('-', "_");
+    let mut symbols = vec![("leak_check", "cinch_exit_check", format!("{library}_leak_check"))];
+    if returns_bytes(exports) {
+        symbols.extend([
+            ("bytes_len", "cinch_bytes_len", format!("{library}_bytes_len")),
+            ("bytes_data", "cinch_bytes_data", format!("{library}_bytes_data")),
+            ("drop", "cinch_drop", format!("{library}_drop")),
+        ]);
+    }
+    symbols
 }
 
 /// The manifest: what a loader needs to bind every export of `file`, a library of `stem`.
@@ -205,6 +257,8 @@ pub fn manifest(stem: &str, files: &[(&str, String)], exports: &[Export]) -> Jso
         for (kind, file) in files {
             map.insert((*kind).to_owned(), s(file));
         }
+        let runtime: Vec<(&'static str, Json)> = runtime_symbols(stem, exports).into_iter().map(|(role, _, symbol)| (role, s(&symbol))).collect();
+        map.insert("runtime".to_owned(), json::obj(runtime));
     }
     doc
 }

@@ -6,10 +6,10 @@
 -- `RawPtr U8` followed by an integer is one byte-string argument in Rust and Python.
 
 import data/bytes as bytes
-import data/bytes-builder (BytesBuilder)
 import data/bytes-builder as bytes-builder
+import data/bytes-builder (BytesBuilder)
 import data/core as core
-import data/machine (add-f64)
+import data/machine as machine
 import data/nat as nat
 import data/string as string
 
@@ -97,6 +97,16 @@ chars p len =
         None -> -1
         Some n -> n
 
+-- | The `len` bytes at `p`, last first: a `Bytes` result, which a caller receives as a copy
+-- of a value it then owns and releases.
+reversed: RawPtr U8 -> I64 -> Bytes
+reversed p len = if lent-null p || len < 0 then bytes/new 0 else bytes-builder/finish (push-back p (nat/from-i64 len) (wrapping-sub-i64 len 1) (bytes-builder/with-capacity len))
+
+push-back: RawPtr U8 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-back p k i bb =
+  if k == 0 then bb
+    else push-back p (k - 1) (wrapping-sub-i64 i 1) (bytes-builder/push-u8 bb (lent-u8 p i))
+
 foreign export ccall "rt_next_i8" next-i8: I8 -> I8
 foreign export ccall "rt_next_i16" next-i16: I16 -> I16
 foreign export ccall "rt_next_i32" next-i32: I32 -> I32
@@ -107,6 +117,30 @@ foreign export ccall "rt_next_u32" next-u32: U32 -> U32
 foreign export ccall "rt_next_u64" next-u64: U64 -> U64
 foreign export ccall "rt_next_isize" next-isize: Isize -> Isize
 foreign export ccall "rt_next_usize" next-usize: Usize -> Usize
+-- | A byte string in and the same bytes out: copied in from the caller's buffer (Patch
+-- Series 0062) and returned as a value the caller then owns (0064).
+echo: Bytes -> Bytes
+echo b = b
+
+-- | One of two byte strings; the other is released here, which the leak check sees.
+pick: Bool -> Bytes -> Bytes -> Bytes
+pick first a b = if first then a else b
+
+-- | The length of a byte string copied in (0062), and of the same bytes lent: the two
+-- calls differ only by the copy, so copycost.py times one against the other.
+size: Bytes -> I64
+size b = bytes/len-i64 b
+
+lent-size: RawPtr U8 -> I64 -> I64
+lent-size p len = if lent-null p then 0 else len
+
+-- | `Bool` both ways (Patch Series 0063).
+both: Bool -> Bool -> Bool
+both a b = if a then b else False
+
+flip: Bool -> Bool
+flip a = if a then False else True
+
 foreign export ccall "rt_half_f64" half-f64: F64 -> F64
 foreign export ccall "rt_half_f32" half-f32: F32 -> F32
 foreign export ccall "rt_mix" mix: I32 -> F64 -> U8 -> F64
@@ -114,3 +148,10 @@ foreign export ccall "rt_answer" answer: () -> I64
 foreign export ccall "rt_nothing" nothing: I64 -> [IO] Unit
 foreign export ccall "rt_byte_sum" byte-sum: RawPtr U8 -> I64 -> I64
 foreign export ccall "rt_chars" chars: RawPtr U8 -> I64 -> I64
+foreign export ccall "rt_reversed" reversed: RawPtr U8 -> I64 -> Bytes
+foreign export ccall "rt_echo" echo: Bytes -> Bytes
+foreign export ccall "rt_pick" pick: Bool -> Bytes -> Bytes -> Bytes
+foreign export ccall "rt_both" both: Bool -> Bool -> Bool
+foreign export ccall "rt_flip" flip: Bool -> Bool
+foreign export ccall "rt_size" size: Bytes -> I64
+foreign export ccall "rt_lent_size" lent-size: RawPtr U8 -> I64 -> I64
