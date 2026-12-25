@@ -83,14 +83,15 @@
 mod describe;
 mod exports;
 mod route;
-mod work;
 mod scalars;
+mod work;
 
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
-    json,
+    json::{self, Json},
     module_build::{self, Base, PassOptions},
     pack_interfaces::PackedInterfaces,
+    sha256,
     shard_ir::ObjectCache,
     sys::{flock_file, LOCK_EX},
 };
@@ -315,6 +316,7 @@ fn build(a: &Args) -> Result<(PathBuf, Work), String> {
     let clang = env::var("CINCH_CLANG").unwrap_or_else(|_| "clang".into());
     let (target, object, runtime, object_sha) = base_inputs(&stage)?;
     let base = Base::from_files(&target, &stage.join("base.cpk"), &object, &runtime, &out.join("base"), &clang)?;
+    scalars::check_object(&object, &base.manifest)?;
     #[cfg(feature = "scalar-imports")]
     let base = if a.opt > 0 && a.scalar_imports { base.import_scalars(&clang)? } else { base };
     let shared = bootstrap::resolve_shared_cache();
@@ -388,8 +390,10 @@ fn build(a: &Args) -> Result<(PathBuf, Work), String> {
         return Ok((out, work));
     }
     let exe = if a.libs.is_empty() {
-        fs::copy(&pass.executable, work.made.join(stem)).map_err(|e| format!("copy executable: {e}"))?;
-        work.deliver(&[stem.to_owned()])?;
+        let program = work.made.join(stem);
+        fs::copy(&pass.executable, &program).map_err(|e| format!("copy executable: {e}"))?;
+        let note = note_build(a, &program, stem, lto.is_some())?;
+        work.deliver(&[stem.to_owned(), note])?;
         work.out.join(stem)
     } else {
         let base = Pic { object: &object, sha: &object_sha, target: &target };
@@ -409,6 +413,23 @@ fn build(a: &Args) -> Result<(PathBuf, Work), String> {
 /// The name a built file has in OUT.
 fn entry_name(built: &Path) -> &str {
     built.file_name().and_then(|s| s.to_str()).unwrap_or("main")
+}
+
+/// Writes `STEM.build.json` beside `exe`, the program as made, and returns that name, to be delivered
+/// with it: how `exe` was built, for a timing record to say without being told. It names the program
+/// by its digest, so the note of one build is not taken for another's.
+fn note_build(a: &Args, exe: &Path, stem: &str, thin: bool) -> Result<String, String> {
+    let name = format!("{stem}.build.json");
+    let path = exe.with_file_name(&name);
+    let digest = sha256::file_hash(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
+    let note = json::obj([
+        ("sha256", Json::Str(digest)),
+        ("opt", Json::Int(a.opt as i128)),
+        ("lto", Json::Str(if thin { "thin" } else { "off" }.into())),
+        ("scalar_imports", Json::Bool(a.scalar_imports && a.opt > 0)),
+    ]);
+    fs::write(&path, note.to_pretty() + "\n").map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(name)
 }
 
 fn entry_stem(entry: &Path) -> &str {

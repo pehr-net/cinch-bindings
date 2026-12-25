@@ -39,12 +39,18 @@ function (`src/scalars.rs`). Library functions written in Cinch, such as `to-low
 
 | What could go wrong | What rules it out |
 | --- | --- |
-| `library.ll` is another library's, left from an older build | the build is refused unless its hash is the one the base's interfaces record; a unit test |
-| `library.ll` is the right one, and `library.o` was made from it wrongly | nothing here. Both come from one build, and the hash covers the IR alone |
+| `library.ll` or `library.o` is another library's, left from an older build | the build is refused unless each has the hash the base's interfaces record; a unit test. `library.o` is checked in every build, with this option or without |
+| Both are the recorded ones, and `library.o` was made from `library.ll` wrongly | nothing here: the two hashes show that one build wrote both, not that clang compiled the IR rightly |
 | An object built with other scalars is taken from the cache | the bitcode's file is named by its digest, and the name is in the object's key |
 | A function does more than arithmetic | the rule takes a fixed list of instructions and refuses the rest; a unit test for each kind |
 | A primitive's attributes differ from its caller's | the library's attributes are left behind, and a primitive with a `target-` attribute is not taken; clang gives each copy its caller's target |
 | clang makes something wrong of code it could not see before | the port's own tests and conformance, run on the build that ships |
+| Arithmetic on a secret, once inlined, becomes a branch or an address that depends on it | nothing here, and neither conformance nor a proof would show it. Leave the option off for cryptography until the machine code has been read again |
+
+The option is outside every published claim: those are about the source and Stage 3's check of it. A port that
+turns it on runs its whole conformance and its exports with it on, and its records say so. A published figure
+names the option, and no table mixes builds with it and without it. Every program gets a note beside it,
+`PROGRAM.build.json`, with its digest and how it was built, which a port's timing record reads. The two take their names in OUT together.
 
 ## Library mode
 

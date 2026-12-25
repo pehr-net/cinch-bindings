@@ -21,17 +21,29 @@ use std::{
     process::{self, Command},
 };
 
+/// Refuse a library object other than the one `manifest`, the base's interfaces, records: a program
+/// would be checked against one library and linked with another.
+pub fn check_object(object: &Path, manifest: &Json) -> Result<(), String> {
+    recorded(object, manifest, "object_content_hash", "object").map(drop)
+}
+
+fn recorded(path: &Path, manifest: &Json, field: &str, what: &str) -> Result<Vec<u8>, String> {
+    let bytes = fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    if manifest.get_str(field) != Some(content_hash(&bytes).as_str()) {
+        return Err(format!("{} is not the {what} of the base's interfaces", path.display()));
+    }
+    Ok(bytes)
+}
+
 /// The clang flags that import the scalars of the `library.ll` beside `object`; none when it has
-/// none. The IR must be the one `manifest`, the base's interfaces, records: another library's could
-/// differ from the object in what a function does. The file they name goes under `dir`, called by
-/// its own digest, because the object cache keys a flag by its text.
+/// none. It must be the IR `manifest`, the base's interfaces, records, as `check_object` asks of the
+/// object: one build wrote both, so what is inlined here is what the object holds.
+/// The file the flags name goes under `dir`, called by its own digest, because the object cache
+/// keys a flag by its text.
 pub fn flags(object: &Path, manifest: &Json, target: &str, dir: &Path, clang: &str) -> Result<Vec<String>, String> {
     let object = object.canonicalize().map_err(|e| format!("{}: {e}", object.display()))?;
     let path = object.with_file_name("library.ll");
-    let ir = fs::read(&path).map_err(|e| format!("--scalar-imports: read {}: {e}", path.display()))?;
-    if manifest.get_str("ir_content_hash") != Some(content_hash(&ir).as_str()) {
-        return Err(format!("--scalar-imports: {} is not the IR of the base's interfaces", path.display()));
-    }
+    let ir = recorded(&path, manifest, "ir_content_hash", "IR")?;
     let ir = String::from_utf8(ir).map_err(|e| format!("{}: {e}", path.display()))?;
     let source = selected(&ir);
     if source.is_empty() {
@@ -183,19 +195,29 @@ mod tests {
     }
 
     #[test]
-    fn the_ir_must_be_the_one_the_interfaces_record() {
+    fn the_object_and_the_ir_must_be_the_ones_the_interfaces_record() {
         let dir = std::env::temp_dir().join(format!("cinch-scalars-{}", process::id()));
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("library.o"), "").unwrap();
-        fs::write(dir.join("library.ll"), "\ndefine i64 @\"open\"(i64 %x) {\n  ret i64 %x\n}\n").unwrap();
-        let ir = fs::read(dir.join("library.ll")).unwrap();
-        let ask = |recorded: &[u8]| {
-            let manifest = cinch_bootstrap::json::obj([("ir_content_hash", Json::Str(content_hash(recorded)))]);
-            flags(&dir.join("library.o"), &manifest, "x86_64-unknown-linux-gnu", &dir, "/nonexistent/clang")
+        let (object, ir): (&[u8], &[u8]) = (b"object", b"\ndefine i64 @\"open\"(i64 %x) {\n  ret i64 %x\n}\n");
+        fs::write(dir.join("library.o"), object).unwrap();
+        fs::write(dir.join("library.ll"), ir).unwrap();
+        let ask = |field: &'static str, bytes: &[u8]| {
+            let manifest = cinch_bootstrap::json::obj([(field, Json::Str(content_hash(bytes)))]);
+            let object = dir.join("library.o");
+            (check_object(&object, &manifest), flags(&object, &manifest, "x86_64-unknown-linux-gnu", &dir, "/nonexistent/clang"))
         };
-        let (stale, own) = (ask(b"another library"), ask(&ir));
+        let (own_object, no_ir) = ask("object_content_hash", object);
+        let (no_object, own_ir) = ask("ir_content_hash", ir);
+        let (other_object, _) = ask("object_content_hash", b"another");
+        let (_, other_ir) = ask("ir_content_hash", b"another");
         let _ = fs::remove_dir_all(&dir);
-        assert!(stale.unwrap_err().contains("is not the IR of the base's interfaces"));
-        assert!(own.unwrap().is_empty(), "nothing to take, so clang is not run");
+        for refused in [no_object, other_object] {
+            assert!(refused.unwrap_err().contains("library.o is not the object of the base's interfaces"));
+        }
+        for refused in [no_ir, other_ir] {
+            assert!(refused.unwrap_err().contains("library.ll is not the IR of the base's interfaces"));
+        }
+        own_object.unwrap();
+        assert!(own_ir.unwrap().is_empty(), "nothing to take, so clang is not run");
     }
 }
