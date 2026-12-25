@@ -26,6 +26,8 @@ face, with the table of all three.
 | `routes/` | The routes' checks: `calls.cinch` (one call of each kind, checked, then timed), `default.cinch` (no manifest of its own), `types.cinch` (every type each way), `refused/` (shapes that must fail, each with its message), `exports/` (a library called from Rust and Python, both printing the same answers), `describe/` (declarations taken word for word from describe's pages); `crates/` is the crates manifest they build from |
 | `bench/embed-rust/`, `bench/embed-python.py`, `bench/embed.py` | Rust and Python calling a Cinch library through the `rust` and `python` routes, each timing it against its own library in its own process |
 | `bench/publish-consumer/` | A crates.io user of a Cinch library, built against the packed `.crate` files with no Cinch compiler in its environment |
+| `docs/callable.md` | How to make a Cinch library callable from Rust and Python: the steps in order, with an example of each kind of function |
+| `docs/callable-lessons.md` | What went wrong doing it, each as what was seen, why, and the fix |
 | `docs/cross-language.md` | The routes: what each is for, how it is built, and why that way |
 | `docs/route-types.md` | Every type each route passes, each way, with what the other side receives |
 | `ship.json` | What of this repository goes to the VM |
