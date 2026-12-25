@@ -13,12 +13,17 @@
 //! uses it, and gives it that compilation's own target attributes; the attributes it had in
 //! the library are not carried over here.
 
-use cinch_bootstrap::{bootstrap_interfaces::content_hash, json::Json, sha256};
+use cinch_bootstrap::{
+    bootstrap_interfaces::content_hash,
+    json::Json,
+    sha256,
+    sys::{flock_file, LOCK_EX},
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    process::{self, Command},
+    process::Command,
 };
 
 /// Refuse a library object other than the one `manifest`, the base's interfaces, records: a program
@@ -38,9 +43,9 @@ fn recorded(path: &Path, manifest: &Json, field: &str, what: &str) -> Result<Vec
 /// The clang flags that import the scalars of the `library.ll` beside `object`; none when it has
 /// none. It must be the IR `manifest`, the base's interfaces, records, as `check_object` asks of the
 /// object: one build wrote both, so what is inlined here is what the object holds.
-/// The file the flags name goes under `dir`, called by its own digest, because the object cache
-/// keys a flag by its text.
-pub fn flags(object: &Path, manifest: &Json, target: &str, dir: &Path, clang: &str) -> Result<Vec<String>, String> {
+/// It is compiled in `own`, a place no other build works in. The file the flags name goes under `dir`, which
+/// builds may share, called by its own digest, because the object cache keys a flag by its text.
+pub fn flags(object: &Path, manifest: &Json, target: &str, own: &Path, dir: &Path, clang: &str) -> Result<Vec<String>, String> {
     let object = object.canonicalize().map_err(|e| format!("{}: {e}", object.display()))?;
     let path = object.with_file_name("library.ll");
     let ir = recorded(&path, manifest, "ir_content_hash", "IR")?;
@@ -49,35 +54,48 @@ pub fn flags(object: &Path, manifest: &Json, target: &str, dir: &Path, clang: &s
     if source.is_empty() {
         return Ok(vec![]);
     }
-    let bitcode = bitcode(&source, target, dir, clang)?;
+    let bitcode = bitcode(&source, own, dir, |work| compile(work, target, clang))?;
     let bitcode = bitcode.to_str().ok_or_else(|| format!("{}: not UTF-8", bitcode.display()))?;
     Ok(["-Xclang", "-mlink-builtin-bitcode", "-Xclang", bitcode].map(str::to_owned).into())
 }
 
-/// `source` as bitcode, at `dir/scalars-DIGEST.bc`, put in place whole by a rename. clang writes the
-/// name it was given into the bitcode, so it is given the same one each time.
-fn bitcode(source: &str, target: &str, dir: &Path, clang: &str) -> Result<PathBuf, String> {
+/// `source` as bitcode, at `dir/scalars-DIGEST.bc`. clang writes the name it was given into the bitcode, so it
+/// is given the same one each time, in `own`: under `dir` two builds could take one name for their
+/// source, since process numbers repeat between sandboxes, and one would compile the other's.
+/// The finished file is put in place whole, under a lock, and one that is there already is left.
+fn bitcode(source: &str, own: &Path, dir: &Path, compile: impl Fn(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
     let io = |what: &Path, e: std::io::Error| format!("{}: {e}", what.display());
-    let work = dir.join(format!("work-{}", process::id()));
-    fs::create_dir_all(&work).map_err(|e| io(&work, e))?;
-    let made = (|| {
-        fs::write(work.join("scalars.ll"), source).map_err(|e| io(&work, e))?;
-        let run = Command::new(clang)
-            .current_dir(&work)
-            .args(["-target", target, "-Wno-override-module", "-O1", "-emit-llvm", "-c", "scalars.ll", "-o", "scalars.bc"])
-            .output()
-            .map_err(|e| format!("{clang}: {e}"))?;
-        if !run.status.success() {
-            return Err(format!("the library's scalars: {}", String::from_utf8_lossy(&run.stderr)));
-        }
-        let code = work.join("scalars.bc");
-        let digest = sha256::file_hash(&code).map_err(|e| io(&code, e))?;
-        let named = dir.join(format!("scalars-{digest}.bc"));
-        fs::rename(&code, &named).map_err(|e| io(&named, e))?;
-        Ok(named)
-    })();
-    let _ = fs::remove_dir_all(&work);
-    made
+    let work = own.join("scalars-made");
+    for d in [work.as_path(), dir] {
+        fs::create_dir_all(d).map_err(|e| io(d, e))?;
+    }
+    fs::write(work.join("scalars.ll"), source).map_err(|e| io(&work, e))?;
+    compile(&work)?;
+    let code = work.join("scalars.bc");
+    let digest = sha256::file_hash(&code).map_err(|e| io(&code, e))?;
+    let named = dir.join(format!("scalars-{digest}.bc"));
+    let lock = dir.join("scalars.lock");
+    let held = fs::File::create(&lock).map_err(|e| io(&lock, e))?;
+    flock_file(&held, LOCK_EX).map_err(|e| io(&lock, e))?;
+    if sha256::file_hash(&named).ok().as_ref() != Some(&digest) {
+        let partial = named.with_extension("partial");
+        fs::copy(&code, &partial).map_err(|e| io(&partial, e))?;
+        fs::rename(&partial, &named).map_err(|e| io(&named, e))?;
+    }
+    Ok(named)
+}
+
+/// Compiles `work/scalars.ll` to `work/scalars.bc`.
+fn compile(work: &Path, target: &str, clang: &str) -> Result<(), String> {
+    let run = Command::new(clang)
+        .current_dir(work)
+        .args(["-target", target, "-Wno-override-module", "-O1", "-emit-llvm", "-c", "scalars.ll", "-o", "scalars.bc"])
+        .output()
+        .map_err(|e| format!("{clang}: {e}"))?;
+    if !run.status.success() {
+        return Err(format!("the library's scalars: {}", String::from_utf8_lossy(&run.stderr)));
+    }
+    Ok(())
 }
 
 /// The definitions of `ir` the rule takes, each marked `alwaysinline` and nothing else.
@@ -213,7 +231,7 @@ mod tests {
 
     #[test]
     fn the_object_and_the_ir_must_be_the_ones_the_interfaces_record() {
-        let dir = std::env::temp_dir().join(format!("cinch-scalars-{}", process::id()));
+        let dir = std::env::temp_dir().join(format!("cinch-scalars-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let (object, ir): (&[u8], &[u8]) = (b"object", b"\ndefine i64 @\"open\"(i64 %x) {\n  ret i64 %x\n}\n");
         fs::write(dir.join("library.o"), object).unwrap();
@@ -221,7 +239,7 @@ mod tests {
         let ask = |field: &'static str, bytes: &[u8]| {
             let manifest = cinch_bootstrap::json::obj([(field, Json::Str(content_hash(bytes)))]);
             let object = dir.join("library.o");
-            (check_object(&object, &manifest), flags(&object, &manifest, "x86_64-unknown-linux-gnu", &dir, "/nonexistent/clang"))
+            (check_object(&object, &manifest), flags(&object, &manifest, "x86_64-unknown-linux-gnu", &dir, &dir, "/nonexistent/clang"))
         };
         let (own_object, no_ir) = ask("object_content_hash", object);
         let (no_object, own_ir) = ask("ir_content_hash", ir);
@@ -236,5 +254,37 @@ mod tests {
         }
         own_object.unwrap();
         assert!(own_ir.unwrap().is_empty(), "nothing to take, so clang is not run");
+    }
+
+    /// Two builds that share a cache and have one process number, as in two sandboxes: here two threads. The
+    /// compiler is one that takes a while and then copies what its source has become. It starts no
+    /// process: one started here would hold, until it runs its program, the locks work.rs's tests take.
+    #[test]
+    fn two_builds_with_one_process_number_get_their_own_scalars() {
+        let dir = std::env::temp_dir().join(format!("cinch-scalars-two-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let slow = |work: &Path| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            fs::copy(work.join("scalars.ll"), work.join("scalars.bc")).map(drop).map_err(|e| e.to_string())
+        };
+        let build = |own: &str, source: &str| {
+            let named = bitcode(source, &dir.join(own), &dir.join("shared"), slow).unwrap();
+            (fs::read_to_string(&named).unwrap(), named)
+        };
+        let ((first, at), (second, other)) = std::thread::scope(|s| {
+            let one = s.spawn(|| build("one", "one library"));
+            let two = s.spawn(|| build("two", "another"));
+            (one.join().unwrap(), two.join().unwrap())
+        });
+        assert_eq!((first.as_str(), second.as_str()), ("one library", "another"));
+        assert_ne!(at, other);
+        // A file that is not what its name says is replaced; a good one is left as it is.
+        let made = |p: &Path| fs::metadata(p).unwrap().modified().unwrap();
+        let before = made(&at);
+        assert_eq!(build("three", "one library").1, at);
+        assert_eq!(made(&at), before);
+        fs::write(&at, "cut sh").unwrap();
+        assert_eq!(build("three", "one library").0, "one library");
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -321,7 +321,7 @@ fn build(a: &Args) -> Result<(PathBuf, Work), String> {
     let base = if a.opt > 0 && a.scalar_imports { base.import_scalars(&clang)? } else { base };
     let shared = bootstrap::resolve_shared_cache();
     let scalar_flags = if cfg!(not(feature = "scalar-imports")) && a.opt > 0 && a.scalar_imports {
-        scalars::flags(&object, &base.manifest, &target, &shared.as_deref().unwrap_or(&out).join("scalars"), &clang)?
+        scalars::flags(&object, &base.manifest, &target, &out, &shared.as_deref().unwrap_or(&out).join("scalars"), &clang)?
     } else {
         vec![]
     };
