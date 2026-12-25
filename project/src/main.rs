@@ -73,11 +73,16 @@
 //! inside one module. Stage 3 compiles a module at a time and otherwise leaves every call
 //! between a program's modules out of line. `--no-lto` links plain objects, to measure.
 //!
+//! Builds into one OUT at the same time do not meet: the first works in OUT, each other in a
+//! directory of its own there, and a finished file takes its name by rename (`work.rs`;
+//! project/README.md, "Builds side by side"). `--run` runs this build's own copy.
+//!
 //! `--compile-only` stops once every module is an object (with `--lib` or a `--route`, position-independent,
 //! and with the exports read as a library's are): nothing is linked, packed or run.
 mod describe;
 mod exports;
 mod route;
+mod work;
 
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
@@ -97,6 +102,7 @@ use std::{
     sync::Arc,
     time::Instant,
 };
+use work::Work;
 
 struct Args {
     stage: PathBuf,
@@ -295,11 +301,15 @@ const LTO_LINK: &[&str] = &[
     "-Wl,-mllvm,-inline-threshold=2000",
 ];
 
-fn build(a: &Args) -> Result<PathBuf, String> {
+/// Builds the entry. Returns the file to run or name, and the place it was built in, which holds
+/// it until the caller is done.
+fn build(a: &Args) -> Result<(PathBuf, Work), String> {
     let abs = |p: &Path| p.canonicalize().map_err(|e| format!("{}: {e}", p.display()));
     let (stage, root, entry) = (abs(&a.stage)?, abs(&a.root)?, abs(&a.entry)?);
     fs::create_dir_all(&a.out).map_err(|e| format!("create {}: {e}", a.out.display()))?;
-    let out = abs(&a.out)?;
+    // What --keep and --compile-only are asked for is OUT/pass itself, so they wait for it.
+    let work = Work::take(&abs(&a.out)?, a.keep || a.compile_only)?;
+    let out = work.dir.clone();
     let clang = env::var("CINCH_CLANG").unwrap_or_else(|_| "clang".into());
     let (target, object, runtime, object_sha) = base_inputs(&stage)?;
     let base = Base::from_files(&target, &stage.join("base.cpk"), &object, &runtime, &out.join("base"), &clang)?;
@@ -367,15 +377,15 @@ fn build(a: &Args) -> Result<PathBuf, String> {
     )?;
     if a.compile_only {
         eprintln!("cinch-project: {stem}: {modules} modules compiled, nothing linked (--compile-only)");
-        return Ok(out);
+        return Ok((out, work));
     }
     let exe = if a.libs.is_empty() {
-        let exe = out.join(stem);
-        fs::copy(&pass.executable, &exe).map_err(|e| format!("copy executable: {e}"))?;
-        exe
+        fs::copy(&pass.executable, work.made.join(stem)).map_err(|e| format!("copy executable: {e}"))?;
+        work.deliver(&[stem.to_owned()])?;
+        work.out.join(stem)
     } else {
         let base = Pic { object: &object, sha: &object_sha, target: &target };
-        link_library(a, &out, shared.as_deref().unwrap_or(&out), &root, &runtime, &base, lto, stem, &exported, &route_links)?
+        link_library(a, &work, shared.as_deref().unwrap_or(&out), &root, &runtime, &base, lto, stem, &exported, &route_links)?
     };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",
@@ -385,7 +395,12 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         started.elapsed().as_secs_f64(),
         exe.display()
     );
-    Ok(exe)
+    Ok((exe, work))
+}
+
+/// The name a built file has in OUT.
+fn entry_name(built: &Path) -> &str {
+    built.file_name().and_then(|s| s.to_str()).unwrap_or("main")
 }
 
 fn entry_stem(entry: &Path) -> &str {
@@ -507,11 +522,12 @@ fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
 /// object, its symbols made local with the rest; its native libraries go to a shared
 /// library's link, and a static library's caller links them.
 #[allow(clippy::too_many_arguments)]
-fn link_library(a: &Args, out: &Path, cache: &Path, root: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
+fn link_library(a: &Args, work: &Work, cache: &Path, root: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
     if exports.is_empty() {
         return Err("--lib: the entry and its modules declare no `foreign export ccall`".into());
     }
     let clang = env::var("CINCH_CLANG").unwrap_or_else(|_| "clang".into());
+    let (out, made) = (work.dir.as_path(), work.made.as_path());
     let pass = out.join("pass");
     let path = pass.join("link-objects.json");
     let text = fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -582,7 +598,7 @@ fn link_library(a: &Args, out: &Path, cache: &Path, root: &Path, runtime: &Path,
     for kind in &a.libs {
         built.push(match kind {
             Lib::Shared => {
-                let lib = out.join(format!("{name}.so"));
+                let lib = made.join(format!("{name}.so"));
                 // lld refuses a text relocation in a shared library unless told `-z notext`,
                 // which this link never says: a library that links has none.
                 let mut argv = vec![clang.clone(), "-shared".into(), "-fuse-ld=lld".into(), "-Wl,--gc-sections".into()];
@@ -594,8 +610,7 @@ fn link_library(a: &Args, out: &Path, cache: &Path, root: &Path, runtime: &Path,
                 ("shared", lib)
             }
             Lib::Static => {
-                let lib = out.join(format!("{name}.a"));
-                let _ = fs::remove_file(&lib);
+                let lib = made.join(format!("{name}.a"));
                 run(&["llvm-ar".into(), "rcs".into(), s(&lib), s(&merged)], "archive the static library")?;
                 ("static", lib)
             }
@@ -605,14 +620,16 @@ fn link_library(a: &Args, out: &Path, cache: &Path, root: &Path, runtime: &Path,
         .iter()
         .map(|(kind, lib)| (*kind, lib.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()))
         .collect();
-    let manifest = out.join(format!("{name}.exports.json"));
+    let manifest = made.join(format!("{name}.exports.json"));
     let doc = exports::manifest(stem, &files, exports);
     fs::write(&manifest, doc.to_pretty() + "\n").map_err(|e| format!("write {}: {e}", manifest.display()))?;
     let names: Vec<String> = exports.iter().map(|e| e.name()).collect();
     eprintln!("cinch-project: {name}: exports {} ({:.1} s to link)", names.join(", "), started.elapsed().as_secs_f64());
+    let mut results: Vec<String> = files.iter().map(|(_, file)| file.clone()).collect();
+    results.push(format!("{name}.exports.json"));
     if a.wheel {
         let shared = built.iter().find(|(k, _)| *k == "shared").map(|(_, l)| l).ok_or("--route python: no shared library")?;
-        wheel(a, out, base.target, stem, shared, &manifest)?;
+        results.push(wheel(a, work, base.target, stem, shared, &manifest)?);
     }
     for (kind, dir) in [("pypi", &a.make_pypi), ("cargo", &a.make_cargo), ("prefix", &a.make_prefix)] {
         let Some(dir) = dir else { continue };
@@ -627,7 +644,8 @@ fn link_library(a: &Args, out: &Path, cache: &Path, root: &Path, runtime: &Path,
         let libdir = if kind == "prefix" { a.prefix_libdir.as_deref() } else { None };
         publish(kind, dir, out, root, base.target, stem, &library, static_lib.as_deref(), libdir, &manifest)?;
     }
-    Ok(built.into_iter().next().map(|(_, l)| l).unwrap_or(manifest))
+    work.deliver(&results)?;
+    Ok(work.out.join(&results[0]))
 }
 
 /// The fixed files of the Python route: the package's `__init__.py` and the script that packs
@@ -637,10 +655,10 @@ const PYTHON_WHEEL: &str = include_str!("../python/wheel.py");
 
 /// `OUT/wheels/<stem>-<version>-py3-none-<platform>.whl`, packed by Python's own zipfile
 /// (`CINCH_PYTHON`, `python3` unless set), its platform tag from the target triple.
-fn wheel(a: &Args, out: &Path, target: &str, stem: &str, shared: &Path, manifest: &Path) -> Result<PathBuf, String> {
+fn wheel(a: &Args, work: &Work, target: &str, stem: &str, shared: &Path, manifest: &Path) -> Result<String, String> {
     let arch = target.split('-').next().unwrap_or("x86_64");
     let platform = if target.contains("linux") { format!("linux_{arch}") } else { return Err(format!("--route python: no wheel platform tag for {target}")) };
-    let dir = out.join("python");
+    let dir = work.dir.join("python");
     fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let (loader, packer) = (dir.join("cinch_library.py"), dir.join("wheel.py"));
     fs::write(&loader, PYTHON_LOADER).map_err(|e| format!("write {}: {e}", loader.display()))?;
@@ -649,12 +667,12 @@ fn wheel(a: &Args, out: &Path, target: &str, stem: &str, shared: &Path, manifest
     let s = |p: &Path| p.to_string_lossy().into_owned();
     let name = stem.replace('-', "_");
     run(
-        &[python, "-I".into(), s(&packer), s(&out.join("wheels")), name.clone(), a.package_version.clone(), platform.clone(),
+        &[python, "-I".into(), s(&packer), s(&work.made.join("wheels")), name.clone(), a.package_version.clone(), platform.clone(),
           s(&loader), s(shared), s(manifest)],
         "pack the wheel",
     )?;
-    let wheel = out.join("wheels").join(format!("{name}-{}-py3-none-{platform}.whl", a.package_version));
-    eprintln!("cinch-project: {}", wheel.display());
+    let wheel = format!("wheels/{name}-{}-py3-none-{platform}.whl", a.package_version);
+    eprintln!("cinch-project: {}", work.out.join(&wheel).display());
     Ok(wheel)
 }
 
@@ -711,19 +729,32 @@ fn main() {
     if env::args().nth(1).as_deref() == Some("describe") {
         describe::forward();
     }
-    let a = parse_args();
-    let exe = build(&a).unwrap_or_else(|e| {
-        // module_build names the entry `Main.cinch`; a diagnostic points at its real file.
-        let e = e.replace("(in Main.cinch:", &format!("(in {}:", a.entry.display()));
-        eprintln!("cinch-project: {e}");
-        process::exit(1)
+    process::exit(status(&parse_args()))
+}
+
+/// Builds, runs what was built when asked to, and gives the status to exit with. The place built
+/// in is let go before this returns, since `process::exit` drops nothing.
+fn status(a: &Args) -> i32 {
+    let (exe, work) = match build(a) {
+        Ok(built) => built,
+        Err(e) => {
+            // module_build names the entry `Main.cinch`; a diagnostic points at its real file.
+            eprintln!("cinch-project: {}", e.replace("(in Main.cinch:", &format!("(in {}:", a.entry.display())));
+            return 1;
+        }
+    };
+    if !a.run {
+        return 0;
+    }
+    let ran = work.own_copy(entry_name(&exe)).and_then(|(program, _held)| {
+        Command::new(&program).args(&a.program_args).status().map_err(|e| format!("run {}: {e}", program.display()))
     });
-    if a.run {
-        let status = Command::new(&exe).args(&a.program_args).status().unwrap_or_else(|e| {
-            eprintln!("cinch-project: run {}: {e}", exe.display());
-            process::exit(1)
-        });
-        process::exit(status.code().unwrap_or(128));
+    match ran {
+        Ok(status) => status.code().unwrap_or(128),
+        Err(e) => {
+            eprintln!("cinch-project: {e}");
+            1
+        }
     }
 }
 
