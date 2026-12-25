@@ -50,7 +50,8 @@ INTEGERS = {**{f'I{b}': (-(1 << b - 1), (1 << b - 1) - 1) for b in (8, 16, 32, 6
             **{f'U{b}': (0, (1 << b) - 1) for b in (8, 16, 32, 64)}}
 INTEGERS.update(Isize=INTEGERS['I64'], Usize=INTEGERS['U64'], Bool=(0, 1))
 NO_PARAMETER = ('()', 'Unit')
-ANSWERS = ({'output_len', 'output_sha256'}, {'returns'}, {'error'})
+ANSWERS = ({'output_len', 'output_sha256'}, {'returns'}, {'error'}, {'accepted'})
+STATUS = re.compile(r'(?:\[[^]]*\]\s*)?\{\s*status\s*:')
 WARNINGS = ('negate', 'uncovered', 'unused', 'notice')
 LICENCE = re.compile(r'(LICEN[CS]E|NOTICE|COPYING)', re.IGNORECASE)
 
@@ -87,6 +88,7 @@ class Export:
     def __init__(self, line, symbol, cinch, declared, names):
         self.line, self.symbol, self.name = line, symbol, cinch.replace('-', '_')
         *params, self.result = arrows(declared)
+        self.status = bool(STATUS.match(declared.rsplit('->', 1)[-1].strip()))   # accepted or refused, nothing else
         params = [p for p in params if p not in NO_PARAMETER]
         names = names if len(names) >= len(params) else [f'a{i}' for i in range(len(params))]
         self.args, self.lends, i = [], False, 0   # args: (name, 'bytes', an integer type, or another)
@@ -104,6 +106,8 @@ class Export:
         """The answers a case may expect of it, as the keys that state one."""
         if self.lends:
             return [ANSWERS[0], ANSWERS[2]]
+        if self.status:
+            return [ANSWERS[3], ANSWERS[2]]
         return [ANSWERS[0]] if self.result == 'Bytes' else [ANSWERS[1]] if self.result in INTEGERS else []
 
     def signature(self):
@@ -180,7 +184,7 @@ def form_faults(case):
         if not good:
             yield f'{json.dumps(a)} is not an argument: {{"file": NAME}}, {{"hex": BYTES}}, an integer, true or false'
     if sum(keys <= set(case) for keys in ANSWERS) != 1:
-        yield 'one answer is needed: `output_len` with `output_sha256`, `returns`, or `error`'
+        yield 'one answer is needed: `output_len` with `output_sha256`, `returns`, `"accepted": true`, or `error`'
 
 
 def together(faults):
@@ -231,7 +235,7 @@ def gives(export):
     answers = export.answers()
     if not answers:
         return f'{export.result}, which no case can state'
-    return ' or '.join({'output_len': 'bytes (`output_len`, `output_sha256`)', 'returns': 'a number (`returns`)',
+    return ' or '.join({'output_len': 'bytes (`output_len`, `output_sha256`)', 'returns': 'a number (`returns`)', 'accepted': 'accepted (`"accepted": true`)',
                         'error': 'a refusal (`error`)'}[min(keys)] for keys in answers)
 
 

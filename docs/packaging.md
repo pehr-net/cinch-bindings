@@ -72,14 +72,16 @@ What is missing or wrong:
   with `diffoscope` (Debian's reproducible-builds tool). `cargo package` already normalises
   file times, and `llvm-ar` writes deterministic archives by default. The library's bytes
   are the open question.
-- f4. **The manylinux tag is as narrow as the build host.** Ubuntu 26.04's glibc 2.43 gives
-  cinch-arrow `manylinux_2_39_x86_64`, which installs on distributions of 2024 and later. A
-  wider tag needs a build on an older glibc. The community-standard way is PyPA's manylinux
-  image (`manylinux_2_28`, AlmaLinux 8). It is a build environment, not a security boundary,
-  so it would run inside one of our VMs. This conflicts with "baseline on the current LTS"
-  only for this one build step, and it is Pehr's call (h1). crates.io needs no tag, but the
-  same glibc floor applies to the static archive, so the crate's reach follows the same
-  decision.
+- f4. **The wheel's glibc floor comes from its link, not from Cinch.** cinch-compression's
+  library, linked on Ubuntu 26.04 (glibc 2.43), needs glibc 2.39 for two symbols, `pidfd_spawnp`
+  and `pidfd_getpid`. Both come with Rust's standard library, which uses them to start processes
+  and can do without them: the symbols are weak. The library cannot: its version record names
+  `GLIBC_2.39` as a plain requirement (`readelf -V`, flags none), so an older loader should refuse
+  the whole file. The next needs are 2.34 (`pthread_key_create` and its siblings) and 2.33
+  (`stat64`, `fstat64`), which are older functions given new versions there. So a link against an
+  older glibc's files should lower the floor, with the Cinch compile unchanged. The crate names no
+  glibc version: its archive is linked on the user's machine. All of this is from reading the
+  library; nothing has been run on an older system.
 - f5. **Our own TOML writer.** `toml_lines` exists because tomli-w was not on the build
   hosts. Ubuntu 26.04 carries `python3-tomli-w` (1.2.0). Proposed: add it to
   infra/conf.py's packages and drop `toml_lines`. Not urgent, but it is exactly the own
@@ -213,9 +215,7 @@ tree:
 
 ## For the hub and Pehr to settle
 
-- h1. **The manylinux floor (f4):** build the wheel and the crate's archive in PyPA's
-  `manylinux_2_28` image on a VM, so they install on 2019-era distributions, or accept
-  `manylinux_2_39` from Ubuntu 26.04.
+- h1. **The four recommendations below.** Each needs Pehr's yes or no.
 - h2. **Debian and Nix build from source** with our pinned Cinch compiler, in our apt
   repository and our flake, rather than repackaging the prebuilt library. This is the only
   form either ecosystem accepts in its own archive later.
@@ -225,3 +225,69 @@ tree:
   macro crate (f1), a SONAME (f2), `SOURCE_DATE_EPOCH` and a stripped shared object (f3),
   tomli-w on the hosts (f5).
 - h5. **The new keys** k1 to k3.
+
+## Recommendations for the first release
+
+Nothing here is registered or published. m1 to m4 are in the order to do them.
+
+### m1. The glibc floor: `manylinux_2_28`
+
+- **Do:** link the wheel's library against the files of glibc 2.28, as PyPA's `manylinux_2_28`
+  image (AlmaLinux 8) carries them, on a build VM. Compile as today. Then install the wheel and
+  build the crate inside that image, and run the route cases there: it has never had Cinch, so
+  the same run is the clean-machine test nobody has made.
+- **Why:** it is the image Python's own wheel builder, cibuildwheel, uses by default, and
+  AlmaLinux 8 has security support until May 2029. The 2.39 floor exists only because our build
+  host is new (f4). **Not tested yet:** whether the link works, and whether both packages pass there.
+- **What it costs users:** nothing for anyone with glibc 2.28 or later. Staying at 2.39 would
+  refuse the wheel on Ubuntu 22.04, Debian 12, RHEL 8 and 9 and Amazon Linux 2023, and pip would
+  say only that no matching distribution was found.
+- **What it costs us:** the image, or its glibc packages, kept on a build VM at a pinned version.
+- **If the link does not work:** `manylinux_2_34`, which drops RHEL 8.
+
+### m2. Other targets: 64-bit ARM Linux next, then Apple Silicon
+
+- **Do:** release for x86-64 Linux first. Add `aarch64-unknown-linux-gnu` second and
+  `aarch64-apple-darwin` third, each only once the route cases have passed on that hardware.
+  Leave out musl (Alpine), Intel Macs and Windows until somebody asks.
+- **Why:** Cinch's own targets page lists both ARM targets as run, not only compiled, and its
+  downloads cover them. The same page has Intel Macs as not yet run. ARM Linux needs only one more
+  build of what we have. The Mac needs a Mac to test on and a second form of our link step, which
+  is written for Linux's linker and tools.
+- **What it costs users:** until then pip finds no wheel on an ARM server or a Mac, and cargo
+  stops with our build script's message naming the target. Neither can fall back to building from
+  source, since that takes a Cinch compiler.
+- **What it costs us:** an ARM machine to build and test on, which our VMs are not.
+
+### m3. Type stubs: yes, written into the wheel from the exports list
+
+- **Do:** have the package step write `__init__.pyi` and `py.typed` into the wheel from the same
+  exports list the loader reads, and check it with mypy's `stubtest` in the `exports` step.
+- **Why:** the loader makes the functions when it is imported, so an editor or a type checker,
+  which reads files and runs nothing, sees an empty module. `help()` and a running session are
+  right already.
+- **What it costs users:** without it, no completion or argument checking in an editor, and an
+  error from mypy at the import until they silence it. With it, nothing.
+- **What needs a ruling:** our rule is never to generate code. A stub declares types and never
+  runs, it is made afresh for every wheel, and nobody edits or keeps a copy, so this page takes it
+  as data, like the exports list. If Pehr reads it as code, the answer is no stub, and the
+  package's page says so.
+
+### m4. Names: `cinch-<library>` on both, after asking Cinch's authors
+
+- **Do:** use the port's own name on PyPI and crates.io alike, `cinch-compression`, imported as
+  `cinch_compression`. Before registering any, ask Cinch's authors whether they mind their
+  language's name in ours. Rename the shared macro crate from `cinch-exports` to
+  `cinch-bindings-macros`.
+- **Why:** it is the repository's name and what the packages already use, and it says what the
+  library is. But neither registry has namespaces, so nothing in the name tells a user that these
+  are not the Cinch project's own. Asking first is cheap; a published name cannot be taken back
+  without every user changing their imports. `cinch-exports` is the name most likely to be wanted
+  by the language itself, and users never type it.
+- **What it costs users:** some will take the packages for official. Each page's first paragraph
+  should say they are independent, as NOTICE does.
+- **Not checked:** whether the names are free. That means asking the registries about names we
+  have not announced, so it waits for Pehr.
+- **Before the first crate:** the macro crate is published once, ahead of every library, since
+  each pins it by exact version. A change to it then needs a new version, and its `repository`
+  still names cinch-arrow.

@@ -264,6 +264,8 @@ pointers and `#[repr(C)]` aggregates at the boundary; the routes pass these:
 | `RawPtr U8` then an integer: one byte string | `impl AsRef<[u8]>`: `&str`, `String`, `&[u8]`, arrays | `bytes`, `bytearray`, `str` (UTF-8, strict), a path | exports `byte_sum`, `chars`; `py chars("\udcff")` |
 | `() -> T` | no argument | no argument | exports `answer` |
 | result `Unit` | `()` | `None` | exports `nothing` |
+| last parameters `out: RawPtr U8`, `cap: I64`, result `I64`: bytes through a lent buffer (`route/lent`) | `Result<Vec<u8>, Error>` | `bytes`, or `CinchError` | the ports' `run.py exports` |
+| result `{ status: I64 \| status <= 0 }`: accepted, or refused with a code | `Result<(), Error>` | `None`, or `CinchError` | the ports' `run.py exports` |
 | several parameters | in order | in order, or by the Cinch parameter's name | exports `mix`; `py mix(a=1, ...)` |
 | a bare `RawPtr` | an `unsafe fn` taking `*mut c_void` | an address | *untested* |
 
