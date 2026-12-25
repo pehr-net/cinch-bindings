@@ -197,6 +197,11 @@ PyPI and crates.io are the entry's stem, as the routes name them (`cinch-arrow`,
 | `[publish] classifiers` | `classifiers` (licence classifiers excepted) | |
 | `[publish] requires-python` | `requires-python` (`>=3.9`, the loader's) | |
 
+**What a package carries for other Cinch packages compiled in.** Their licence and notice files,
+whole, at the end of THIRD-PARTY-NOTICES.md: `CINCH_PACKAGE_CREDITS` names a directory holding one
+directory of such files per package (cinch-ports' kit fills it). The `license` expression is still
+the library's own to state: a package under other terms adds them there.
+
 **What every package carries besides its own code.** The library links Cinch's runtime and
 standard library (Apache-2.0 WITH LLVM-exception), Rust's standard library and its
 dependencies (offered under MIT OR Apache-2.0 and the like) and compiler-rt's builtins, so
@@ -425,8 +430,8 @@ function is refused by rustc, so it is called through a safe function of a crate
 - **Python is CPython, embedded** (pyo3), started at the first Python call; a name is
   resolved at its first call (the longest prefix that imports as a module, then attributes)
   and kept. Packages are those installed beside the interpreter: on the VMs, Debian's.
-- **`route/held` joins the program's sources** from `route/cinch`, after the program's own
-  root.
+- **The route's modules join the program's sources** from `route/cinch`, after the program's
+  own root: `route/held` for an import route, `route/lent` for a library's exports.
 - **The driver's route sources must be the run's.** The driver reads `route/` from where it
   was built, while a crates manifest under the root reaches `project/route/bridge.rs` there.
   So when the root holds a `project/route/` that is not the driver's own, the two must hold

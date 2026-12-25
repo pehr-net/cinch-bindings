@@ -1,0 +1,27 @@
+# isleap.cinch as a Rust crate, and `example`, a program that calls it. The build script and crate
+# root are cinch-project's (project/rust/), as for any Cinch library's crate.
+[package]
+name = "isleap"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = "../../project/rust/build.rs"
+links = "isleap"
+
+# Standalone: not part of any enclosing workspace.
+[workspace]
+
+[lib]
+path = "../../project/rust/lib.rs"
+
+[[bin]]
+name = "example"
+path = "main.rs"
+
+[dependencies]
+# Apache-2.0, this repository's: the macro that binds the exports (project/rust/exports/).
+cinch-exports = { path = "../../project/rust/exports" }
+
+# A panic must never unwind into Cinch.
+[profile.release]
+panic = "abort"

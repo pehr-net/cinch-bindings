@@ -2,13 +2,17 @@
 -- (cinch-ports' docs/callable.md, b1). A byte-string argument arrives as a `RawPtr U8` and
 -- its length, which `lent-bytes` copies into `Bytes`. A byte-string result leaves through a
 -- buffer the caller lends, a `RawPtr U8` named `out` and the integer `cap` after it, which
--- `lent-out` fills when the result fits. Neither keeps the pointer past the call, the rule an
+-- `lent-out b (lent-at out) cap` fills when the result fits. Neither keeps the pointer past the call, the rule an
 -- export keeps (cinch-bindings' project/README.md, "Library mode").
 --
 -- `lent-out` returns what the export returns, `n`: `0 <= n <= cap`, `n` bytes written;
 -- `n > cap`, nothing written and `n` bytes needed, so the caller lends a larger buffer and
 -- calls again. An export returns a negative `n` for its own errors. The loader and the macro
 -- recognise the `out` and `cap` pair by those names and hide it.
+--
+-- `lent-out` takes the buffer's address as an I64, which `lent-at` gives: Stage 3 emits a call
+-- of an imported function that has an effect with each `RawPtr` argument typed i64, which clang
+-- refuses ("defined with type 'ptr' but expected 'i64'"). A call of a pure one is right.
 
 import data/bytes as bytes
 import data/bytes-builder as bytes-builder
@@ -17,7 +21,7 @@ import data/core as core
 import data/machine as machine
 import data/nat as nat
 
-export lent-null, lent-bytes, lent-out
+export lent-null, lent-bytes, lent-at, lent-out
 
 prim lent-u8: RawPtr U8 -> I64 -> U8
   unsafe llvm {
@@ -33,9 +37,17 @@ prim lent-is-null: RawPtr U8 -> Bool
     ret i8 %r
   }
 
-prim lent-store-u8: RawPtr U8 -> I64 -> U8 -> [IO] Unit
+-- | The address of memory the caller lent, for `lent-out`.
+prim lent-at: RawPtr U8 -> I64
   unsafe llvm {
-    %q = getelementptr i8, ptr %0, i64 %1
+    %r = ptrtoint ptr %0 to i64
+    ret i64 %r
+  }
+
+prim lent-store-u8: I64 -> I64 -> U8 -> [IO] Unit
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
     store i8 %2, ptr %q, align 1
     ret void
   }
@@ -56,7 +68,7 @@ lent-bytes p len =
   if lent-is-null p || len <= 0 then bytes/new 0
     else bytes-builder/finish (push-lent p (nat/from-i64 len) 0 (bytes-builder/with-capacity len))
 
-store-from: Bytes -> RawPtr U8 -> Nat -> I64 -> [IO] Unit
+store-from: Bytes -> I64 -> Nat -> I64 -> [IO] Unit
 store-from b out k i =
   if k == 0 then ()
     else if 0 <= i && i < bytes/len-i64 b then do
@@ -64,12 +76,12 @@ store-from b out k i =
       store-from b out (k - 1) (wrapping-add-i64 i 1)
     else ()
 
--- | `b` written into the `cap` bytes the caller lent at `out` when it fits, and its length
--- either way. A null `out` holds nothing, whatever `cap` says.
-lent-out: Bytes -> RawPtr U8 -> I64 -> [IO] I64
+-- | `b` written into the `cap` bytes the caller lent at the address `out` when it fits, and its
+-- length either way. Address 0, a null buffer, holds nothing, whatever `cap` says.
+lent-out: Bytes -> I64 -> I64 -> [IO] I64
 lent-out b out cap = do
   let n = bytes/len-i64 b
-  let room = if lent-is-null out then 0 else cap
+  let room = if out == 0 then 0 else cap
   if n > room then n
     else do
       store-from b out (nat/from-i64 n) 0

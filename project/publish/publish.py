@@ -190,6 +190,23 @@ def common(conf, root, out):
         shutil.copyfile(root / f, out / pathlib.Path(f).name)
 
 
+def third_party(a, out):
+    """out/THIRD-PARTY-NOTICES.md: what every library the driver builds links, then each other
+    Cinch package compiled into this one, its files whole. Those are the directories of
+    $CINCH_PACKAGE_CREDITS, PACKAGE/FILE, which the caller fills; unset, there are none."""
+    copy_text(a.files / 'publish' / NOTICES, out / NOTICES, 'project/publish/' + NOTICES, '<!-- {} -->\n')
+    credits = os.environ.get('CINCH_PACKAGE_CREDITS')
+    if not credits:
+        return
+    if not pathlib.Path(credits).is_dir():
+        fail(f'CINCH_PACKAGE_CREDITS: no directory {credits}')
+    with (out / NOTICES).open('a') as f:
+        for package in sorted(pathlib.Path(credits).iterdir()):
+            f.write(f'\n## {package.name}, compiled into this library\n')
+            for file in sorted(package.iterdir()):
+                f.write(f'\n{file.name}:\n\n````text\n{file.read_text().rstrip()}\n````\n')
+
+
 def pypi(a, conf):
     out = a.dir
     fresh(out, 'pyproject.toml')
@@ -204,7 +221,7 @@ def pypi(a, conf):
     strip(a.library, package / a.library.name, conf, name)
     shutil.copyfile(a.manifest, package / 'exports.json')
     common(conf, a.root, out)
-    copy_text(a.files / 'publish' / NOTICES, out / NOTICES, 'project/publish/' + NOTICES, '<!-- {} -->\n')
+    third_party(a, out)
     project = {
         'name': a.stem, 'version': conf['version'], 'description': conf['description'],
         'readme': 'README.md' if conf['readme'] else None,
@@ -253,8 +270,15 @@ def pypi(a, conf):
         print(f'publish: {w} ({w.stat().st_size} bytes)')
 
 
+def kept(manifest):
+    """Every symbol a loader binds: the exports, and the runtime entry points the manifest names
+    (the leak check, and what reads and releases a `Bytes` result)."""
+    doc = json.loads(manifest.read_text())
+    return [*(e['symbol'] for e in doc['exports']), *doc.get('runtime', {}).values()]
+
+
 def reduce(library, archive, exports):
-    """`archive`, the static `library` cut to what `exports` reach: its one member, the object
+    """`archive`, the static `library` cut to what `exports`, the kept symbols, reach: its one member, the object
     the driver merged with every symbol but the exports local, collected from the exports
     (sections nothing reaches dropped; a constructor's `.init_array` is always kept), then
     stripped of what no caller's link reads. The exports stay global, as the driver left them."""
@@ -282,12 +306,12 @@ def cargo(a, conf):
     prebuilt = crate / 'prebuilt' / a.target
     prebuilt.mkdir(parents=True)
     archive = prebuilt / f'lib{library}.a'
-    reduce(a.library, archive, [e['symbol'] for e in json.loads(a.manifest.read_text())['exports']])
+    reduce(a.library, archive, kept(a.manifest))
     shutil.copyfile(a.manifest, prebuilt / f'lib{library}.exports.json')
     copy_text(a.files / 'rust/build.rs', crate / 'build.rs', 'project/rust/build.rs', '// {}')
     copy_text(a.files / 'rust/lib.rs', crate / 'src/lib.rs', 'project/rust/lib.rs', '// {}')
     common(conf, a.root, crate)
-    copy_text(a.files / 'publish' / NOTICES, crate / NOTICES, 'project/publish/' + NOTICES, '<!-- {} -->\n')
+    third_party(a, crate)
     shipped = ['/build.rs', '/src/', '/prebuilt/', f'/{NOTICES}']
     shipped += ['/README.md'] if conf['readme'] else []
     shipped += ['/' + pathlib.Path(f).name for f in conf['license_files']]
@@ -328,12 +352,12 @@ def prefix(a, conf):
     (lib / f'lib{name}.so').symlink_to(soname)
     if not a.static:
         fail('prefix: --static names no static library')
-    reduce(a.static, lib / f'lib{name}.a', [e['symbol'] for e in json.loads(a.manifest.read_text())['exports']])
+    reduce(a.static, lib / f'lib{name}.a', kept(a.manifest))
     shutil.copyfile(a.manifest, lib / f'lib{name}.exports.json')
     doc = out / 'share' / 'doc' / a.stem
     doc.mkdir(parents=True)
     common(conf, a.root, doc)
-    copy_text(a.files / 'publish' / NOTICES, doc / NOTICES, 'project/publish/' + NOTICES, '<!-- {} -->\n')
+    third_party(a, doc)
     # Relocatable: the prefix is wherever the file is, one level above the library directory.
     up = '/'.join(['..'] * (len(pathlib.PurePosixPath(a.libdir).parts) + 1))
     write(lib / 'pkgconfig' / f'{a.stem}.pc', '\n'.join([
