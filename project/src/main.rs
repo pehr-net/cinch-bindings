@@ -359,7 +359,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe
     } else {
         let base = Pic { object: &object, sha: &object_sha, target: &target };
-        link_library(a, &out, &root, &runtime, &base, lto, stem, &exports::exports(&files_sources), &route_links)?
+        link_library(a, &out, &root, &runtime, &base, lto, stem, &exports::exports(&files_sources)?, &route_links)?
     };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",

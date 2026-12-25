@@ -10,7 +10,10 @@ written per library.
 Each export becomes a function named as the Cinch function, hyphens as underscores, its
 arguments by position or by the Cinch parameter's name (hyphens as underscores). An argument
 of kind `bytes` (a `RawPtr U8` and the integer after it, its length) takes `bytes`, a
-`bytearray`, a `str` (passed as UTF-8) or a path (`os.fsencode`); an integer takes an `int`
+`bytearray` or another object with the buffer protocol, and refuses a `str` or a path with
+TypeError, so a file's name is never read as its contents. A parameter named `path`, or ending
+in `-path`, is a file's name: it takes a `str` or an `os.PathLike` too (`os.fsencode`). One named
+`text` or `name`, or ending so, takes a `str` too, passed as UTF-8. An integer takes an `int`
 (or a `bool`) in its C type's range, else OverflowError, and refuses a `float` (TypeError); a
 float takes an `int` or a `float`; a pointer takes an address. A `Bytes` result comes back
 as `bytes`: the call copies the contents out and releases the library's value before it
@@ -65,14 +68,18 @@ def _integer(name, kind, value):
     return n
 
 
-def _as_bytes(value):
-    if isinstance(value, bytes):
-        return value
-    if isinstance(value, str):
-        return value.encode()
-    if isinstance(value, os.PathLike):
-        return os.fsencode(value)
-    return bytes(memoryview(value))
+def _as_bytes(name, parameter, value):
+    """The `bytes` lent for an argument. A subclass is copied: its `__len__` may say other than
+    the buffer ctypes passes."""
+    if isinstance(value, (str, os.PathLike)):
+        role = parameter.rsplit('_', 1)[-1]
+        if role == 'path':
+            value = os.fsencode(value)
+        elif role in ('text', 'name') and isinstance(value, str):
+            value = value.encode()
+        else:
+            raise TypeError(f'{name}(): {parameter} must be a bytes-like object, not {type(value).__name__}')
+    return value if type(value) is bytes else memoryview(value).tobytes()
 
 
 def _unsupported(export):
@@ -91,7 +98,8 @@ def _bytes_reader(library, runtime):
 
     def read(handle):
         try:
-            return ctypes.string_at(data(handle), length(handle))
+            n = length(handle)   # may pass 2 GiB, which ctypes.string_at's C int does not hold
+            return bytes((ctypes.c_char * n).from_address(data(handle))) if n else b''
         finally:
             drop(handle)
     return read
@@ -121,7 +129,7 @@ def _bind(library, export, read_bytes):
         for arg, value in zip(args, bound.args):
             at = arg['params']
             if arg['kind'] == 'bytes':
-                raw = _as_bytes(value)
+                raw = _as_bytes(export['name'], arg['name'], value)
                 words[at[0]], words[at[1]] = raw, len(raw)
                 lent += len(raw)
             elif arg['kind'] in _RANGE:

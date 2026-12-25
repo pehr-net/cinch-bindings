@@ -23,7 +23,7 @@ twine) checks it; where either is missing the run says so and the wheel keeps it
 hold the same binary and build it into a wheel on any platform, wrongly.
 
 prefix writes DIR as an install prefix, the layout a Debian package's or a Nix derivation's
-install step takes whole: `lib/lib<name>.so.<major>` with that SONAME and `lib/lib<name>.so`
+install step takes whole: `lib/lib<name>.so.<abi>` with that SONAME and `lib/lib<name>.so`
 linking to it, `lib/lib<name>.a` reduced as the crate's is, `lib/lib<name>.exports.json`,
 `lib/pkgconfig/<stem>.pc` (relocatable, through `${pcfiledir}`), and the readme and licence
 files under `share/doc/<stem>/`. LIB is the shared library and `--static` the static one.
@@ -33,7 +33,7 @@ Debian's multiarch path (`lib/x86_64-linux-gnu`) wants.
 debian writes DIR/debian, the directory a Debian source package of the library builds from, DIR
 being the library's source tree: debian/rules, the fixed file publish/debian/rules, which
 builds the prefix with cinch-project and installs it; and the data each package needs, from
-package.toml: control (`lib<stem><major>` with the shared library, `lib<stem>-dev` with the
+package.toml: control (`lib<stem><abi>` with the shared library, `lib<stem>-dev` with the
 link, the static library, the exports manifest and the pkg-config file), changelog (the
 version, dated SOURCE_DATE_EPOCH), copyright (DEP-5, its licence texts from
 THIRD-PARTY-NOTICES.md), the packages' install and docs lists, not-installed (the licence file,
@@ -44,7 +44,7 @@ revision. LIB, JSON and TRIPLE are not read.
 
 Every shared library this writes is stripped of what no caller's load reads (debug
 information, the static symbol table, the bitcode Rust's standard library embeds) and carries
-the SONAME `lib<name>.so.<major>`, the major being package.toml's version's first number;
+the SONAME `lib<name>.so.<abi>`, `abi` being package.toml's version's first number, or its first two below 1.0;
 patchelf sets it, so the version is read in one place. File dates in a wheel or a crate follow
 `SOURCE_DATE_EPOCH`, which the caller sets to the port commit's time; unset, the run says the
 result is not reproducible. auditwheel's target tag is its own setting, `AUDITWHEEL_PLAT`
@@ -117,10 +117,15 @@ def config(root):
         if not (root / f).is_file():
             fail(f'{path}: names {f}, which {root} does not hold')
     own = doc['license']
+    # Below 1.0 a minor version may change what callers rely on, so it is part of the SONAME.
+    first, second = doc['version'].split('.')[:2]
+    # A plain list of licences is merged with the bundled ones, each named once; an expression
+    # with a choice in it is kept whole.
+    ids = own.split(' AND ') if ' OR ' not in own and '(' not in own else [own if ' OR ' not in own else f'({own})']
     return {
-        'major': doc['version'].split('.')[0],
+        'abi': first if first != '0' else f'0.{second}',
         'version': doc['version'], 'description': doc['description'],
-        'license': f'{own} AND {BUNDLED}' if own not in BUNDLED.split(' AND ') else BUNDLED,
+        'license': ' AND '.join(dict.fromkeys(ids + BUNDLED.split(' AND '))),
         'license_files': files, 'readme': publish.get('readme'),
         'authors': publish.get('authors', []), 'repository': publish.get('repository'),
         'homepage': publish.get('homepage'), 'documentation': publish.get('documentation'),
@@ -166,10 +171,10 @@ def toml(header, tables):
 
 
 def strip(source, dest, conf, name):
-    """`source`, a shared library, copied to `dest` stripped and named `lib<name>.so.<major>`."""
+    """`source`, a shared library, copied to `dest` stripped and named `lib<name>.so.<abi>`."""
     run(['llvm-objcopy', '--strip-debug', '--strip-unneeded', '--remove-section=.llvmbc',
          '--remove-section=.llvmcmd', source, dest])
-    run(['patchelf', '--set-soname', f'lib{name}.so.{conf["major"]}', dest])
+    run(['patchelf', '--set-soname', f'lib{name}.so.{conf["abi"]}', dest])
 
 
 def reproducible():
@@ -347,7 +352,7 @@ def prefix(a, conf):
     name = a.stem.replace('-', '_')
     lib = out / a.libdir
     lib.mkdir(parents=True)
-    soname = f'lib{name}.so.{conf["major"]}'
+    soname = f'lib{name}.so.{conf["abi"]}'
     strip(a.library, lib / soname, conf, name)
     (lib / f'lib{name}.so').symlink_to(soname)
     if not a.static:
@@ -385,7 +390,7 @@ def dep5_text(text):
 def debian(a, conf):
     out = a.dir / 'debian'
     fresh(out, 'control')
-    stem, name, major = a.stem, a.stem.replace('-', '_'), conf['major']
+    stem, name, major = a.stem, a.stem.replace('-', '_'), conf['abi']
     lib_pkg = f'lib{stem}{"-" if stem[-1].isdigit() else ""}{major}'
     dev_pkg = f'lib{stem}-dev'
     maintainer = conf['maintainer']

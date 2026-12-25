@@ -5,7 +5,9 @@
 //! library. project/README.md, "Routes", gives the conventions; this module is where they live.
 //!
 //! The declaration is read as text, as `foreign export ccall "symbol" name: Type` on one line,
-//! and the parameter names from the first equation of `name` (`name p q =`). A type the
+//! and the parameter names from the first equation of `name` (`name p q =`), at the start of a
+//! line in the same file. The names decide which buffer the export writes (`out`), so an export
+//! with a `RawPtr U8` whose names cannot be read is an error, and the build stops. A type the
 //! routes cannot pass yet (an aggregate, an opaque handle) has no C type in the manifest, and a
 //! loader refuses that export, naming it.
 //!
@@ -115,12 +117,15 @@ fn arrows(ty: &str) -> Vec<String> {
 fn is_status(ty: &str) -> bool {
     let result = ty.rsplit("->").next().unwrap_or("").trim();
     let result = if result.starts_with('[') { result.find(']').map_or(result, |e| result[e + 1..].trim()) } else { result };
-    result.strip_prefix('{').and_then(|r| r.split_once(':')).is_some_and(|(name, _)| name.trim() == "status")
+    result
+        .strip_prefix('{')
+        .and_then(|r| r.split_once(':'))
+        .is_some_and(|(name, ty)| name.trim() == "status" && ty.split('|').next().unwrap_or("").trim() == "I64")
 }
 
-/// The names the first equation of `name` gives its parameters, if they are plain names.
-fn parameter_names(sources: &[String], name: &str) -> Vec<String> {
-    for line in sources.iter().flat_map(|s| s.lines()) {
+/// The names the first equation of `name` in `source` gives its parameters, if they are plain names.
+fn parameter_names(source: &str, name: &str) -> Vec<String> {
+    for line in source.lines().filter(|l| !l.starts_with(char::is_whitespace)) {
         let mut words = line.split_whitespace();
         if words.next() != Some(name) {
             continue;
@@ -136,10 +141,11 @@ fn parameter_names(sources: &[String], name: &str) -> Vec<String> {
     vec![]
 }
 
-/// Every `foreign export ccall` the sources declare, by symbol.
-pub fn exports(sources: &[String]) -> Vec<Export> {
+/// Every `foreign export ccall` the sources (one string a file) declare, by symbol, or why one
+/// cannot be bound safely.
+pub fn exports(sources: &[String]) -> Result<Vec<Export>, String> {
     let mut out: Vec<Export> = vec![];
-    for line in sources.iter().flat_map(|s| s.lines()) {
+    for (source, line) in sources.iter().flat_map(|s| s.lines().map(move |l| (s, l))) {
         let Some(rest) = line.trim_start().strip_prefix("foreign export ccall \"") else { continue };
         let Some((symbol, rest)) = rest.split_once('"') else { continue };
         let Some((cinch, ty)) = rest.split_once(':') else { continue };
@@ -152,7 +158,7 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
         // A Unit parameter is no C parameter (`answer: () -> I64` takes none). A `Bytes`
         // parameter is two, C's pointer and length, which the export copies in (Patch Series
         // 0062). `owner[i]` is the Cinch parameter C parameter `i` belongs to.
-        let names = parameter_names(sources, &cinch);
+        let names = parameter_names(source, &cinch);
         let mut params: Vec<Slot> = vec![];
         let mut owner: Vec<usize> = vec![];
         for (k, p) in parts.into_iter().filter(|p| c_type(p) != Some("void")).enumerate() {
@@ -171,13 +177,32 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
             // The length half of a `Bytes` parameter: its own name, never `cap`.
             if i > 0 && owner.get(i - 1) == Some(&k) { format!("{base}_len") } else { base }
         };
+        let is_byte_ptr = |p: &Slot| p.cinch.split_whitespace().eq(["RawPtr", "U8"]);
+        let written = owner.last().map_or(0, |k| k + 1);
+        if params.iter().any(is_byte_ptr) && names.len() != written {
+            return Err(format!(
+                "foreign export {cinch}: its parameters' names could not be read, and they say which buffer it writes; \
+                 begin a line of the same file with `{cinch}`, a plain name for each of its {written} parameters, and `=`"
+            ));
+        }
         let mut args = vec![];
         let mut i = 0;
         while i < params.len() {
-            let byte_ptr = params[i].cinch.split_whitespace().collect::<Vec<_>>() == ["RawPtr", "U8"];
+            let byte_ptr = is_byte_ptr(&params[i]);
             let int_next = params.get(i + 1).and_then(|p| p.c).is_some_and(|c| c.starts_with('i') || c.starts_with('u'));
             let out_cap = name_of(i) == "out" && name_of(i + 1) == "cap";
+            // A length is 64 bits wide, since a caller's buffer may be longer than fewer hold.
+            if byte_ptr && int_next && !matches!(params[i + 1].c, Some("i64" | "u64")) {
+                return Err(format!(
+                    "foreign export {cinch}: the length after `{}` is {}, and must be I64, U64, Isize or Usize",
+                    name_of(i),
+                    params[i + 1].cinch
+                ));
+            }
             if byte_ptr && int_next && out_cap {
+                if c_type(&result) != Some("i64") {
+                    return Err(format!("foreign export {cinch}: it writes `out`, so its result must be I64, not {result}"));
+                }
                 args.push(Arg { name: name_of(i), kind: "out", params: vec![i, i + 1] });
                 i += 2;
             } else if byte_ptr && int_next {
@@ -199,7 +224,7 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
         });
     }
     out.sort_by(|a, b| a.symbol.cmp(&b.symbol));
-    out
+    Ok(out)
 }
 
 /// Whether any export returns `Bytes`, so the library must keep the runtime entry points that

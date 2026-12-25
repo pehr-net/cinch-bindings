@@ -68,6 +68,8 @@ with `main`:
 - An export's effect row must be `Direct` (the compiler enforces it): nothing unwinds
   across the C boundary. A fault exits the process, as it would a Cinch program. Tasks
   spawned inside an export are untested.
+- Running out of memory exits the process too: Python gets no exception and Rust no `Err`.
+  A package whose input decides its memory says so, and gives its caller a limit to set.
 - Memory a caller lends (a path's bytes) is read during the call only; an export that keeps
   it copies it, as `cinch-arrow.cinch` does.
 - `--link` arguments go to a shared library's link; a static library's caller links what
@@ -118,8 +120,8 @@ cinch_arrow.sum("table.arrow")
 ```
 
 The loader binds each export with ctypes from the manifest (`argtypes`, `restype`) and wraps
-it so a byte-string argument takes `bytes`, `str` or a path; `help(cinch_arrow.sum)` shows
-the Cinch type. The wheel is packed by `python/wheel.py`, run by the driver with Python's own
+it so a byte-string argument takes `bytes` or another buffer, and a `str` or a path where the
+parameter is named for one (`text`, `name`, `path`); `help(cinch_arrow.sum)` shows the Cinch type. The wheel is packed by `python/wheel.py`, run by the driver with Python's own
 zipfile; `wheel pack` replaces it on a host that carries the `wheel` package.
 
 **rust**: a library's crate is one Cargo.toml, beside the program's entry and named for it:
@@ -251,7 +253,7 @@ decision held for Pehr.
 
 **Every shared library a package carries** is stripped of what no caller's load reads (debug
 information, the static symbol table, the bitcode Rust's standard library embeds) and has the
-SONAME `lib<name>.so.<major>`, the major being package.toml's version's first number, set by
+SONAME `lib<name>.so.<abi>`, `abi` being package.toml's version's first number, or its first two below 1.0, set by
 patchelf so the version is read in one place. **File dates** in the wheel and the crate follow
 `SOURCE_DATE_EPOCH`, which the caller sets to the port commit's time (`stage3.py package`
 does); unset, the build says its result is not reproducible.
@@ -287,7 +289,7 @@ inside it 5.3 MB.
 distribution's package installs (cinch-bindings' docs/packaging.md):
 
 ```
-DIR/lib/lib<name>.so.<major>, lib<name>.so -> it    the shared library, stripped, with its SONAME
+DIR/lib/lib<name>.so.<abi>, lib<name>.so -> it    the shared library, stripped, with its SONAME
 DIR/lib/lib<name>.a                                 the static library, cut as the crate's is
 DIR/lib/lib<name>.exports.json                      the exports manifest
 DIR/lib/pkgconfig/<stem>.pc                         relocatable, through ${pcfiledir}
