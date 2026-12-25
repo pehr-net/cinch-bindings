@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """lint.py's rules, each on the mistake it is for: python3 project/cases/test_lint.py"""
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,7 +44,7 @@ class Lint(unittest.TestCase):
             (root / 'codec.cinch').write_text(module)
             (root / 'package.toml').write_text(manifest)
             (root / 'cases/cases.json').write_text(json.dumps({'cases': cases, **doc}, indent=1))
-            return [line.replace(f'{d}/', '') for line in lint.lint(root / 'codec.cinch', root / 'cases')]
+            return [line.replace(f'{d}/', '') for line in lint.findings(root / 'codec.cinch', root / 'cases')]
 
     def one(self, rule, text, **changed):
         found = self.found(**changed)
@@ -103,19 +105,32 @@ class Lint(unittest.TestCase):
         self.assertEqual(self.found(cases=GOOD[:2], uncovered={'is_packed': 'a reason'}), [])
         self.one('uncovered', 'a case calls it', uncovered={'unpack': 'a reason'})
 
-    def test_files(self):
-        self.one('files', 'b.bin is beside it and no case names it', files=['cases/b.bin'])
-        self.one('files', 'names c.bin, which is not there', cases=[*GOOD, {**GOOD[1], 'name': 'c', 'args': [{'file': 'c.bin'}, 1]}])
+    def test_missing_and_unused_files(self):
+        self.one('unused', 'b.bin is beside it and no case names it', files=['cases/b.bin'])
+        self.one('missing', 'names c.bin, which is not there', cases=[*GOOD, {**GOOD[1], 'name': 'c', 'args': [{'file': 'c.bin'}, 1]}])
 
     def test_notice(self):
         self.one('notice', 'codec/LICENSE.codec would not travel', files=['codec/LICENSE.codec'])
-        self.one('notice', 'names THANKS, which is not there', manifest=MANIFEST.replace('"NOTICE"', '"NOTICE", "THANKS"'))
+        self.one('missing', 'names THANKS, which is not there', manifest=MANIFEST.replace('"NOTICE"', '"NOTICE", "THANKS"'))
 
     def test_types_as_they_cross(self):
         self.assertEqual(lint.arrows('() -> Bytes -> (RawPtr U8) -> [IO, Time] { n: I64 | n < 4 }'), ['()', 'Bytes', 'RawPtr U8', 'I64'])
         sized = lint.exports(['f a b = a', 'foreign export ccall "x_f" f: Bytes -> U8 -> Bytes'])[0]
         self.assertEqual(sized.signature(), 'f(a: bytes, b: U8)')
         self.assertEqual(sized.answers(), [lint.ANSWERS[0]])
+
+    def test_only_a_fault_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            module = Path(d) / 'codec.cinch'
+            for symbol, code, status, said in (('cdc_f', '0 - 1', 0, 'warning: negate '), ('cinch_f', '1', 1, 'symbol ')):
+                module.write_text(f'f: I64 -> I64\nf x = {code}\nforeign export ccall "{symbol}" f: I64 -> I64\n')
+                r = subprocess.run([sys.executable, lint.__file__, str(module)], capture_output=True, text=True, check=False)
+                self.assertEqual(r.returncode, status, r)
+                self.assertTrue(r.stdout.startswith(said), r)
+                self.assertEqual(len(lint.faults(module)), status)
+                self.assertEqual(len(lint.warnings(module)), 1 - status)
+            module.write_text('f: I64 -> I64\n')
+            self.assertEqual(subprocess.run([sys.executable, lint.__file__, str(module)], capture_output=True, check=False).returncode, 2)
 
 
 if __name__ == '__main__':

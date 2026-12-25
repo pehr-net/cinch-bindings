@@ -14,8 +14,8 @@ of that. This page is the order to do things in, with an example of each kind of
 [callable-lessons.md](callable-lessons.md) lists what went wrong for others.
 
 The examples are taken from libraries made callable this way, shortened where `...` says so. On
-2026-12-24 the first of them was still on its way through its first complete run, so read them
-as the form to follow, not yet as proof that it holds.
+2026-12-24 none had yet passed its cases from both languages, so read them as the form to
+follow, not as proof that it holds.
 
 ## 1. Choose the functions
 
@@ -24,7 +24,12 @@ as the form to follow, not yet as proof that it holds.
   caller already has a library that reads the columns.
 - b. Bytes, integers and yes or no cross the boundary well. A table, a tree or a list does not:
   export the bytes that stand for it, in a format the caller's own libraries read.
-- c. Make each call whole: all the input in, all the answer out. There is no streaming.
+- c. Every argument must be something a Rust or Python program already has. cinch-flatbuffers
+  checks a buffer against a schema, which in Cinch is a value; its export takes the `.bfbs` file
+  that FlatBuffers' own compiler writes, and checks that too, since it also comes from outside.
+- d. Make each call whole: all the input in, all the answer out. There is no streaming, and
+  nothing is kept between calls. A key or a schema given each time is copied and read each time,
+  so say so on the package's page if that is slow.
 
 ## 2. Write the exports module
 
@@ -44,7 +49,10 @@ foreign export ccall "cc_gzip_decompress" gzip-decompress: RawPtr U8 -> I64 -> I
   The caller passes `bytes`, or `&[u8]`, and never sees the length.
 - d. **`out` and `cap` are a buffer the loader lends for the answer.** They are recognised by
   those two names, and the caller never sees them.
-- e. Parameter names are read from the function's first equation, so write plain names there.
+- e. **Parameter names are read from the function's first equation**, so write plain names there,
+  with `out` and `cap` last. If they go unrecognised, callers see two more arguments.
+- f. **If your own function already has the public name**, import it under another:
+  `import lz4/compress (lz4-block-compress as block-packed)`.
 
 The module `route/lent`, which `cinch-project` supplies, is the only unsafe code involved:
 `lent-bytes` copies a caller's bytes in, and `lent-out` writes the answer.
@@ -188,7 +196,8 @@ An argument is a file's bytes, `{"hex": "00ff"}`, or an integer, true or false; 
 of the three shown. [project/cases/check.py](../project/cases/check.py) says the rest.
 
 - a. Take the expected answers from another implementation or from the format's own description,
-  never from your library's output. Say in the file which.
+  never from your library's output. Say in the file which. If your function writes a format, have
+  another library read the answer back before you write its hash down.
 - b. For each function: one ordinary input, the empty input, each refusal code, an answer
   exactly at the limit and one byte past it, and one answer over four times its input's length,
   which is what makes the loaders call twice.
@@ -202,8 +211,8 @@ python3 project/cases/lint.py cinch-compression.cinch conformance/routes
 ```
 
 It takes well under a second, needs only Python, and reports mistakes that have each cost
-somebody a build. Run it before every one. It is not a type checker: a clean run does not say
-that the library builds.
+somebody a build. Run it before every one. A fault makes it exit 1; a warning may be what you
+meant. It is not a type checker: a clean run does not say that the library builds.
 
 ## 7. Write package.toml, and credit your sources
 
@@ -213,8 +222,9 @@ that the library builds.
 - a. **Your own licence** goes in `license`, as an SPDX expression, and `license-file`.
 - b. **What you followed or copied.** If your code follows another project's source, that
   project's terms travel with it: name it in your NOTICE, keep its licence text in your tree, and
-  list both files under `notices`. Code written from a specification alone owes no licence, and
-  the NOTICE should say that it was.
+  list both files under `notices`. If its licence differs from yours, `license` names both:
+  `Apache-2.0 AND bzip2-1.0.6`. Code written from a specification alone owes no licence, and the
+  NOTICE should say that it was; compare it with the comment at the top of each module.
 - c. **Other Cinch packages you compile in.** Put each one's licence and NOTICE in a directory
   named for it, and name the directory that holds them in `CINCH_PACKAGE_CREDITS`.
 - d. **The runtime and the standard library** are credited for you.

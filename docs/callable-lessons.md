@@ -1,45 +1,49 @@
 # What went wrong making libraries callable
 
-Each entry was met making a library callable from Rust and Python (docs/callable.md): what was
-seen, why, and the fix. `lint` names the rule of [project/cases/lint.py](../project/cases/lint.py)
-that finds it before a build. Where the fault was ours, the entry says what changed.
+Each entry was met making a library callable from Rust and Python ([callable.md](callable.md)):
+what was seen, why, and the fix. `lint` names the rule of
+[project/cases/lint.py](../project/cases/lint.py) that finds it before a build. "By reading"
+means that nobody has yet seen it fail. Compilers were plain Stage 3 at dd48b4847.
+
+A build stops at its first fault, so the first library here, cinch-compression, needed six runs
+to find six. That is why the check exists.
 
 ## In the exports module
 
 | lint | What was seen | Why | Fix | Met in |
 | --- | --- | --- | --- | --- |
-| `symbol` | Stage 3: "reserved foreign export symbol", with no word on what is reserved | the C symbol starts with `cinch_`, `cinch.` or `llvm.`, which the compiler keeps for itself | start it with the library's own letters; callers see the Cinch name in any case | cinch-arrow; again in cinch-ml-dsa, found by reading |
-| `lent-out` | clang: "defined with type 'ptr' but expected 'i64'" | Stage 3 mistypes a `RawPtr` given to an imported function that has an effect | `lent-out b (lent-at out) cap`; `route/lent` now takes an address, so the old form no longer type-checks | cinch-compression, cinch-arrow |
-| `import` | Stage 3 refuses the exports module's import | `import m (T (..))`: the `(..)` form belongs to exports | name the type and each constructor | cinch-compression |
-| `negate` | Stage 3 refuses `0 - code e` | the module's `-` is not plain machine subtraction | `wrapping-sub-i64 0 (code e)` | cinch-compression; again in cinch-ml-dsa, found by reading |
-| none | Stage 3 refuses to pass a decoder's result on as `Result E Bytes` | the decoder's own type says more, "at most `limit` bytes", and a refinement inside `Result` is not dropped by itself | take the result apart and build it again: `Err e -> Err e`, `Ok b -> Ok b` | cinch-compression |
+| `import` | "the parser cannot model this declaration", then "unknown name" for every name in that import | `import m (T (..), f)`: the `(..)` form belongs to exports | name the type and each constructor: `import m (T, A, B, f)` | cinch-compression |
+| `negate` | "no instance for Sub I64" at `0 - code e` | no instance of `Sub` for I64 is in scope | `wrapping-sub-i64 0 (code e)`, from data/machine | cinch-compression; cinch-ml-dsa, by reading |
+| `lent-out` | clang: "defined with type 'ptr' but expected 'i64'" | Stage 3 mistypes a `RawPtr` given to an imported function that has an effect; a pure one, or one of the same module, is right | `lent-out b (lent-at out) cap`. Ours: `route/lent` takes the address | cinch-compression |
+| `symbol` | "reserved foreign export symbol", with no word on what is reserved | the C symbol starts with `cinch_`, `cinch.` or `llvm.` | start it with the library's own letters; callers never see it | cinch-arrow; cinch-ml-dsa, by reading |
+| `name` | none of the LZ4 and bzip2 cases named a function that exists | callers see the Cinch name, and the cases used the symbol's | give the Cinch function the name callers should type | cinch-compression, by reading |
+| none | the wrapper and the function it wraps have one name; so do functions of two codecs | both are in scope in the exports module | import yours under another: `lz4-block-compress as block-packed` | cinch-compression, by reading |
+| none | a recursive function is refused | Cinch wants to know that it ends | `#[decreases(...)]`, or `#[diverges]` where you make no claim | a test program of cinch-flatbuffers |
 
 ## In the cases
 
 | lint | What was seen | Why | Fix | Met in |
 | --- | --- | --- | --- | --- |
-| `name` | none of the LZ4 and bzip2 cases could find its function | callers see the Cinch name; the cases used the C symbol's | rename the Cinch function, importing your own function of that name under another: `lz4-block-compress as block-packed` | cinch-compression, found before a run |
-| `form`, `arguments` | cases that name their bytes under `input` | the form changed: every argument now stands in `args`, in the caller's order | rewrite them as `check.py` says | cinch-ml-dsa, cinch-flatbuffers |
-| `uncovered` | functions no case called | the cases named them wrongly, so nothing noticed | a case for each, or the reason beside `cases` | cinch-compression |
-| `files` | an input no case uses | a case was renamed and its old file left | remove it | cinch-flatbuffers |
+| `form` | cases with their bytes under `input` | the form changed: every argument stands in `args`, in the caller's order | rewrite them as `check.py` says | cinch-ml-dsa, cinch-flatbuffers |
+| `uncovered` | functions no case called | the cases had their names wrong | a case for each, or the reason beside `cases` | cinch-compression |
+| `unused` | an input no case uses | not known | remove it, or write its case | cinch-flatbuffers |
+| none | a "damaged" file that was still valid: its last byte cut off | the format does not need that byte | check each damaged input with another implementation, and that it is refused | cinch-flatbuffers |
+| none | another library disagrees, and neither is broken: Python's bz2 gives nothing for empty input, python-snappy accepts an empty framed stream | each chose where the format says otherwise or says nothing | follow the format, and say so in the cases | cinch-compression |
 
 ## In the packages
 
 | lint | What was seen | Why | Fix | Met in |
 | --- | --- | --- | --- | --- |
-| `notice` | packages without bzip2's licence, whose source part of the library follows | `notices` listed only the library's own NOTICE | list each licence file your tree carries for code you ship | cinch-compression |
-| none | packages without the licences of the other Cinch libraries compiled in | nothing gathered them | ours: `CINCH_PACKAGE_CREDITS`, whose files `publish.py` adds to both packages | cinch-arrow, which holds cinch-flatbuffers |
-| none | the crate had no leak check, and could not read a `Bytes` result | the library was cut down to what its exports reach, and those functions are reached only from Rust | ours: `publish.py` keeps every function the loaders call | cinch-compression |
-| none | a changed crate gave the old crate's answers | `cargo package` gives every file one fixed date, so cargo saw nothing newer and used its earlier build | give the unpacked sources today's date before building against them | cinch-compression |
+| `notice` | the manifest did not mention bzip2's licence, though part of the library follows its source | `license` and `notices` had only the library's own | add it to both: `Apache-2.0 AND bzip2-1.0.6`, and its text | cinch-compression, by reading |
+| none | a NOTICE saying "from the format's description" of code that follows two libraries | nobody compared it with the modules | read it against the comment at the top of each module | cinch-compression, by reading |
 
-## In the design
+## In our tools, and closed
 
-- a. **A refusal returned as a number is easy to ignore.** A caller of `verify` who does not look
-  at the result accepts every signature. Return refusals so that Python raises and Rust gives
-  `Err` ([gaps.md](gaps.md), g12).
-- b. **An answer over four times its input is computed twice** (g11). Have a case for it, and tell
-  the users of a function where it is usual.
-- c. **Another library's test can disagree with yours and be wrong.** python-snappy accepts an
-  empty framed stream; the format does not. Say in the cases where you follow the format.
-- d. **Lent memory belongs to the caller again when the call returns.** Copy it in (`lent-bytes`)
-  or finish with it first.
+| What was seen | Why | What changed |
+| --- | --- | --- |
+| "missing source module or checked interface: route/lent" | `cinch-project` offered `route/` only to programs that call Rust or Python | a library's build finds it too |
+| the crate does not link: "undefined symbol: cinch_compression_leak_check" | the library was cut to what its exports reach, and only Rust calls that function | `publish.py` keeps every function the loaders call |
+| a program built against the new crate did not know a name the new crate has (E0599) | `cargo package` gives every file one fixed date, so cargo took the new crate for the one it had built. It could as well have passed a broken crate | the maintainers' runner dates the unpacked files afresh. Do the same if you build against them twice in one target directory |
+| a package without the licences of the Cinch libraries compiled in | nothing gathered them | `CINCH_PACKAGE_CREDITS` ([callable.md](callable.md), step 7) |
+
+Three more are open, and are in [gaps.md](gaps.md) as g11 to g13.

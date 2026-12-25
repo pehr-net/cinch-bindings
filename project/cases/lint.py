@@ -10,18 +10,22 @@ text only: Python 3.11 or later, no Cinch, nothing built. Each finding is one li
     RULE FILE:LINE: what is wrong; what to do
 
 and each rule is a mistake that was made: docs/callable-lessons.md tells what it looked like
-when it was met, under the rule's name.
+when it was met, under the rule's name. A fault cannot build, or cannot pass:
 
     symbol     a C symbol Stage 3 reserves
-    lent-out   the output buffer handed to route/lent's `lent-out` as a pointer, not an address
     import     a type's constructors imported as `T (..)`
-    negate     a refusal code negated as `0 - code`
+    lent-out   the output buffer handed to route/lent's `lent-out` as a pointer, not an address
     form       a case that is not in the form check.py reads
     name       a case calls a function the library does not have under that name
     arguments  a case's arguments are not the ones the function takes
     answer     a case expects an answer the function cannot give
+    missing    a file that a case or package.toml names is not there
+
+A warning, printed as `warning: RULE ...`, may be meant:
+
+    negate     a refusal code negated as `0 - code`
     uncovered  a function no case calls
-    files      a file a case names and the directory lacks, or one no case names
+    unused     a file in CASES that no case names
     notice     a licence or notice file the packages would leave out
 
 A function no case can call is named with its reason in cases.json, beside `cases`:
@@ -30,7 +34,9 @@ A function no case can call is named with its reason in cases.json, beside `case
 What it cannot see: anything a type checker finds. A clean run says that none of these mistakes
 is there, not that the library builds.
 
-Exit status: 0 no finding; 1 findings; 2 the module or the cases could not be read.
+`faults(module, cases)` and `warnings(module, cases)` give the same lines to a program.
+
+Exit status: 0 no fault; 1 faults; 2 the module or the cases could not be read.
 """
 import json
 import re
@@ -45,6 +51,7 @@ INTEGERS = {**{f'I{b}': (-(1 << b - 1), (1 << b - 1) - 1) for b in (8, 16, 32, 6
 INTEGERS.update(Isize=INTEGERS['I64'], Usize=INTEGERS['U64'], Bool=(0, 1))
 NO_PARAMETER = ('()', 'Unit')
 ANSWERS = ({'output_len', 'output_sha256'}, {'returns'}, {'error'})
+WARNINGS = ('negate', 'uncovered', 'unused', 'notice')
 LICENCE = re.compile(r'(LICEN[CS]E|NOTICE|COPYING)', re.IGNORECASE)
 
 
@@ -126,7 +133,7 @@ def module_faults(path, lines, found):
         if '(..)' in code.replace(' ', '') and in_import(lines, n):
             yield f'import {path}:{n}: Stage 3 does not take `T (..)` in an import; name each constructor beside the type'
         if re.search(r'(?<![\w)\]] )(?<![\w-])0 - ', code):
-            yield f'negate {path}:{n}: Stage 3 refuses `0 - code` here; write `wrapping-sub-i64 0 (code)`, from data/machine'
+            yield f'negate {path}:{n}: I64 has `-` only where an instance of Sub is in scope; `wrapping-sub-i64 0 (code)`, from data/machine, needs none'
         if re.search(r'(?<![\w/-])(?:lent/)?lent-out\b', code) and not code.startswith(('import', 'export')):
             call = ' '.join([code, *(code_of(more) for more in lines[n:n + 3] if more.startswith((' ', '\t')))])
             if 'lent-at' not in call:
@@ -216,8 +223,8 @@ def case_faults(folder, module, found):
     for name in sorted(set(excused) & called | set(excused) - set(by_name)):
         yield 'uncovered', f'{path}:1', f'`{name}` is listed as uncovered, and ' + ('a case calls it' if name in called else 'is not a function')
     held = {p.relative_to(folder).as_posix() for p in folder.rglob('*') if p.is_file()} - {'cases.json', 'result.json'}
-    yield from (('files', f'{path}:1', f'names {f}, which is not there') for f in sorted(used - held))
-    yield from (('files', f'{path}:1', f'{f} is beside it and no case names it') for f in sorted(held - used))
+    yield from (('missing', f'{path}:1', f'names {f}, which is not there') for f in sorted(used - held))
+    yield from (('unused', f'{path}:1', f'{f} is beside it and no case names it') for f in sorted(held - used))
 
 
 def gives(export):
@@ -247,15 +254,15 @@ def notice_faults(root, module):
         return
     doc = tomllib.loads(manifest.read_text())
     named = [f for f in [doc.get('license-file'), *doc.get('publish', {}).get('notices', [])] if f]
-    yield from (f'notice {manifest}:1: names {f}, which is not there' for f in named if not (root / f).is_file())
+    yield from (f'missing {manifest}:1: names {f}, which is not there' for f in named if not (root / f).is_file())
     folders = sorted({(root / m).parent for m in reached(root, module)})
     for f in sorted(p for d in folders for p in d.iterdir() if p.is_file() and LICENCE.match(p.name)):
         if (rel := f.relative_to(root).as_posix()) not in named:
             yield f'notice {manifest}:1: {rel} would not travel with the packages; add it to `notices` under [publish]'
 
 
-def lint(module, folder=None):
-    """Every finding for an exports module and its cases, as lines."""
+def findings(module, folder=None):
+    """Every finding for an exports module and its cases, as lines; the first word is its rule."""
     lines = module.read_text().splitlines()
     found = exports(lines)
     if not found:
@@ -266,17 +273,29 @@ def lint(module, folder=None):
     return [*out, *notice_faults(module.parent, module.name)]
 
 
+def faults(module, folder=None):
+    """The findings that cannot build or cannot pass."""
+    return [line for line in findings(module, folder) if line.split()[0] not in WARNINGS]
+
+
+def warnings(module, folder=None):
+    """The findings that may be meant."""
+    return [line for line in findings(module, folder) if line.split()[0] in WARNINGS]
+
+
 def main():
     if len(sys.argv) not in (2, 3) or sys.argv[1].startswith('-'):
         print(__doc__)
         return 0 if sys.argv[1:] in (['-h'], ['--help']) else 2
+    given = [Path(a) for a in sys.argv[1:]]
     try:
-        out = lint(*map(Path, sys.argv[1:]))
+        wrong, doubtful = faults(*given), warnings(*given)
     except (OSError, ValueError, KeyError) as e:
         print(f'lint.py: {e}', file=sys.stderr)
         return 2
-    print(*out, sep='\n', end='\n' if out else '')
-    return 1 if out else 0
+    for line in [*wrong, *(f'warning: {w}' for w in doubtful)]:
+        print(line)
+    return 1 if wrong else 0
 
 
 if __name__ == '__main__':
