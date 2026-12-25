@@ -25,9 +25,10 @@ result is `{ status: I64 | status <= 0 }` returns None for 0 and raises the same
 `CINCH_LEAK_CHECK=1` the library's leak check runs when the interpreter exits
 and writes its `cinch-leak:` line to stderr. docs/route-types.md in
 cinch-arrow lists every type. A long read-only buffer (a slice
-of `bytes`, a read-only map) is lent as it is. Any other is copied first, so a `bytearray` another
-thread rewrites during the call is read as it was before or after, never as a mix. Memory lent is
-read during the call only, which is the rule an export keeps (cinch-bindings' project/README.md,
+of `bytes`, a read-only map) is lent as it is, and any other is copied first. So if another thread
+changes a `bytearray`, or another writable Python buffer, during a call, the answer is for its
+contents at one moment. This does not cover a read-only map whose file another process rewrites, or
+a library's read-only view of its own writable memory. Memory lent is read during the call only, which is the rule an export keeps (cinch-bindings' project/README.md,
 "Library mode").
 ctypes releases the GIL around each call, and an export may be called from several threads.
 """

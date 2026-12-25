@@ -100,7 +100,8 @@ push-lent p k i bb =
   if k == 0 then bb
     else push-lent p (k - 1) (wrapping-add-i64 i 1) (bytes-builder/push-u8 bb (lent-u8 p i))
 
--- | A copy of the `len` bytes the caller lent at `p`; empty when `len` is not positive or `p`
+-- | A copy of the `len` bytes the caller lent at `p`, each loaded once: whoever else can write that
+-- memory cannot show a check one value of a byte and its use another. Empty when `len` is not positive or `p`
 -- is null.
 lent-bytes: RawPtr U8 -> I64 -> Bytes
 lent-bytes p len =
