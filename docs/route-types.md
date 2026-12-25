@@ -264,6 +264,7 @@ pointers and `#[repr(C)]` aggregates at the boundary; the routes pass these:
 | `RawPtr U8` then an integer: one byte string | `impl AsRef<[u8]>`: `&str`, `String`, `&[u8]`, arrays | `bytes`, `bytearray`, `str` (UTF-8, strict), a path | exports `byte_sum`, `chars`; `py chars("\udcff")` |
 | `() -> T` | no argument | no argument | exports `answer` |
 | result `Unit` | `()` | `None` | exports `nothing` |
+| `RawPtr U8` and an integer named `out` and `cap`, last, with an integer result: bytes out | nothing for the pair; the result is `Result<Vec<u8>, Error>` | nothing for the pair; the result is `bytes`, or `CinchError` is raised | *untested* here: the ports' route cases |
 | several parameters | in order | in order, or by the Cinch parameter's name | exports `mix`; `py mix(a=1, ...)` |
 | a bare `RawPtr` | an `unsafe fn` taking `*mut c_void` | an address | *untested* |
 
@@ -286,11 +287,11 @@ call lends are read during the call only.
 - **`Bool`, `String`, `Bytes`, `Int`, `Nat` declared at a route import**: refused (refused
   `unknown-type`). Pass `0`/`1`, lend text and bytes with `with-text`/`with-bytes`, pass a
   machine integer.
-- **An export returning text or bytes**: no route passes a byte-string result yet. Nearest,
-  an export of the length and one of the byte at an index, or an export writing to a path the
-  caller names.
-- **An export taking `Bool`, `String` or `Bytes`**: refused by Stage 3 (reference/15);
-  *untested* here.
+- **An export taking or returning `Bool` or `Bytes`**: upstream's Stage 3 refuses it. Patches 0062,
+  0063 and 0064 of the Patch Series allow it (`examples/hexlify`, `examples/isleap`). Without
+  them, a byte string comes in as a pointer and a length and leaves through a buffer the loader
+  lends, as docs/callable.md shows.
+- **An export taking or returning `String`**: refused by Stage 3. Text crosses as its UTF-8 bytes.
 - **A non-ASCII Python keyword name**: refused by the declaration list; nearest, `**` with a
   `kwargs` dict.
 - **A `Held` across threads**: a `Held` is used on the thread that made it; *untested*.
@@ -303,5 +304,4 @@ integer result that does not fit its declared type (the process stops); a held R
 `String`, `i64` or `f64` passed to Python; `Given` to Python; `py-int`, `py-float`,
 `py-list-held`, `kw-f64`, `kw-held`, `py-item-f64`, `py-item`; `held-text` of a Python object
 that is not text; an export with a bare `RawPtr`; exports called from several threads (the
-embed bench covers it for cinch-arrow); a `Held` used on another thread; an export declared
-with `Bool`, `String` or `Bytes`.
+embed bench covers it for cinch-arrow); a `Held` used on another thread.

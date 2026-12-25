@@ -137,3 +137,38 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
 - **Smallest change:** a `with-bytes-list` lending a `List Bytes` as `&[&[u8]]` for the
   callback. Low priority: one port, parked.
 
+
+## g11. An answer over four times its input is computed twice
+
+- **Needed:** decompression, where an answer is often more than four times its input: a megabyte
+  of zeros is a few dozen bytes of Zstandard.
+- **What happens:** an export that lends its answer out (`out`, `cap`, route/lent) is called
+  first with room for four times the bytes given it and 256 more. When that is too little it
+  writes nothing and says what it needs, and the loader or the macro calls it again, so the
+  whole answer is computed a second time. The result is right; the time is double.
+- **Workaround in use:** none. cinch-compression's page tells its users.
+- **Smallest change:** a result the library allocates and the caller releases, which a `Bytes`
+  result already is, with patches 0062 and 0064 (docs/callable.md, "Shorter forms"). On plain
+  Cinch, the same through `route/lent`: the export keeps the finished answer and hands over a
+  handle, which the loaders read once and release.
+
+## g12. A function that only accepts or refuses must declare a buffer it never fills
+
+- **Needed:** `verify` in cinch-ml-dsa and cinch-flatbuffers, `validate` in cinch-protobuf: no
+  answer but a refusal, raised or returned as `Err`.
+- **What happens:** the loader and the macro take a negative number for a refusal only when the
+  export has `out` and `cap`. Without them a caller gets a plain integer, and one who does not
+  look at it takes a bad signature for a good one.
+- **Workaround in use:** all three declare `out` and `cap`, never write there, and return 0, so
+  success is an empty byte string.
+- **Smallest change, under way (2026-12-24):** a form of its own for such an export, giving
+  `None` in Python and `Ok(())` in Rust.
+
+## g13. A route case cannot give a file's path
+
+- **Needed:** `sum` in cinch-arrow, which maps the file whose path it is given.
+- **What happens:** a case's argument is a file's bytes, bytes in hex or a number. The path of a
+  case's own file differs from one machine to the next, so it cannot be written down.
+- **Workaround in use:** the cases only refuse; a bench checks the sum.
+- **Smallest change:** an argument `{"path": NAME}`, the full path of that file in the case
+  directory, as bytes, in project/cases/check.py and check.rs.
