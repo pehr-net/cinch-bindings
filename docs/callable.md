@@ -14,8 +14,8 @@ of that. This page is the order to do things in, with an example of each kind of
 [callable-lessons.md](callable-lessons.md) lists what went wrong for others.
 
 The examples are taken from libraries made callable this way, shortened where `...` says so. The
-forms marked *untested* have not yet passed their cases from both languages: so far that is
-every form that takes or gives a byte string on plain Cinch.
+forms marked *untested* have not yet passed their cases from either language. Those marked
+*Python only* have passed from Python on plain Cinch, with nothing leaked, and not yet from Rust.
 
 ## 1. Choose the functions
 
@@ -74,7 +74,7 @@ Python calls `cinch_arrow.check(data)` and Rust `cinch_arrow::check(&data)`; eac
 integer. Use this where the number is the answer. Where it means "refused", use the next form or
 the one after, so that a caller who forgets to look still finds out.
 
-### Bytes in, bytes out, under a limit (*untested*)
+### Bytes in, bytes out, under a limit (*Python only*)
 
 From cinch-compression:
 
@@ -131,7 +131,7 @@ case string/from-bytes name of
 
 For a text answer, give `string/to-bytes` of it and say in the documentation that it is UTF-8.
 
-### Several inputs (*untested*)
+### Several inputs (*Python only*)
 
 Each byte string is its own pointer and length, in the order the caller gives them. From
 cinch-compression, Zstandard with a dictionary:
@@ -237,7 +237,11 @@ cinch-project --stage STAGE --root . --out OUT --opt 2 \
   --make-pypi OUT/pypi --make-cargo OUT/cargo cinch-compression.cinch
 ```
 
-STAGE is a built Stage 3. Then test the packages, not the build tree, as a user would meet them:
+STAGE is a built Stage 3. Build `cinch-project` from the same checkout of this repository as the
+rest: an older one does not find the newer `route/` modules. Give the first build 4 GB of memory,
+since it also compiles the standard library for use in a shared library; one died at 3 GB.
+
+Then test the packages, not the build tree, as a user would meet them:
 
 - a. **Python:** a new virtual environment holding only the wheel, then
   `CINCH_LEAK_CHECK=1 python project/cases/check.py cinch_compression conformance/routes`.

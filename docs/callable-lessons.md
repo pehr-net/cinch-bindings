@@ -39,12 +39,13 @@ to find six. That is why the check exists.
 
 ## In our tools
 
-The first two were seen in cinch-compression's runs and are fixed. The third was too, and its fix
-has not run yet. The fourth was found by reading.
+All but the last were seen in cinch-compression's runs; the last was found by reading. The fix for
+the crate that cargo took for an old one has not run yet.
 
 | What was seen | Why | What changed |
 | --- | --- | --- |
-| "missing source module or checked interface: route/lent" | `cinch-project` offered `route/` only to programs that call Rust or Python | a library's build finds it too |
+| "missing source module or checked interface: route/lent" | `cinch-project` offered `route/` only to programs that call Rust or Python | a library's build finds it too. If you still see it, your `cinch-project` is older than the `project/` beside it: build it again |
+| the first build of a library stops at a memory limit of 3 GB, after "built (link skipped)" | probably because it also compiles the standard library for a shared library; not measured | nothing. 4 GB was enough ([callable.md](callable.md), step 8) |
 | the crate does not link: "undefined symbol: cinch_compression_leak_check" | the library was cut to what its exports reach, and only Rust calls that function | `publish.py` keeps every function the loaders call |
 | a program built against the new crate did not know a name the new crate has (E0599) | `cargo package` gives every file one fixed date, so cargo took the new macro crate for the one it had built. By reasoning, it could also have passed a broken crate | the maintainers' runner dates the unpacked files afresh. Do the same if you build against them twice in one target directory |
 | packages would lack the licences of the Cinch libraries compiled in | nothing gathered them | `CINCH_PACKAGE_CREDITS` ([callable.md](callable.md), step 7) |
