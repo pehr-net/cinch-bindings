@@ -2,6 +2,6 @@
  "project/Cargo.toml", "project/src", "project/python", "project/rust", "project/route",
  "project/publish",
  "project/describe/Cargo.toml", "project/describe/Cargo.lock", "project/describe/src", "project/describe/python",
- "routes",
+ "routes", "examples",
  "bench/embed.py", "bench/embed-python.py", "bench/embed-rust", "bench/publish-consumer"
 ]

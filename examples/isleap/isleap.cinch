@@ -1,0 +1,15 @@
+-- | Python's `calendar.isleap`: the Gregorian leap-year rule.
+import data/core
+import data/machine
+
+isleap: I64 -> Bool
+isleap year =
+  if divides 4 year then (if divides 100 year then divides 400 year else True)
+  else False
+
+divides: I64 -> I64 -> Bool
+divides d n = case checked-rem-i64 n d of
+  Some r -> r == 0
+  None -> False
+
+foreign export ccall "cal_isleap" isleap: I64 -> Bool
