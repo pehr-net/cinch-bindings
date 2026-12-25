@@ -17,14 +17,50 @@ line, and reuses only the shared cache, so its entry, and the bridge of an impor
   the wheel. A reader sees a whole file, and the last build to finish has the name.
 - **`--run` runs the copy this build made**, from a directory under `OUT/.work`, not `OUT/<stem>`.
 - **`OUT/pass` is the last build's that worked in OUT itself.** `--keep` and `--compile-only` are
-  asked for what is there, so they wait for that place, and say so. **A step that reads `OUT/pass`
-  after a build passes `--keep`, or has OUT to itself.**
+  asked for what is there, so they wait for that place, and say so. That promises only that this
+  build worked in OUT itself: its lock ends with the driver, and the next build there replaces
+  `pass`. **A step that reads `OUT/pass` after a build passes `--keep`, and lets nobody else build
+  in OUT until it has read.**
 - **A step that starts `OUT/<stem>` itself**, or loads the library, after the driver has ended
   needs an OUT of its own if another run may build the same name meanwhile.
 - **What stays behind:** a build removes its directory when it or its program ends, also after a
-  failure. A killed one leaves it, and the next build into OUT removes it; a directory in use
-  is locked and never taken. The empty lock files in
+  failure. A killed one leaves it, and the next build into OUT removes it, or says that it
+  could not and goes on; a directory in use is locked and never taken. The empty lock files in
   `OUT/.work` stay.
+- **Not protected: a build killed in OUT itself.** A compiler it had started may go on writing to
+  `OUT/pass` while the next build works there. A queue that ends a whole job ends that compiler
+  too, so this is about a driver killed by itself.
+- **Not protected: `--make-pypi`, `--make-cargo` and `--make-prefix`.** They write straight into
+  the directory they are given, with no lock and no rename, so two builds given the same one still
+  meet. Give each its own.
+
+## Scalar imports
+
+`--scalar-imports` gives clang the standard library's arithmetic at each call site. Without it, a
+primitive such as `wrapping-add-i64` is a call into the library object from every module of a
+program, since Stage 3 compiles a module at a time. It is the step upstream's bootstrap makes for the
+compiler's own build under `CINCH_SCALAR_IMPORTS=1`, needs no change to the compiler, and is off unless
+asked for. At `--opt 0` it does nothing.
+
+It takes only one-block functions on integers, with no memory access and at most one call of another such
+function (`src/scalars.rs`). Library functions written in Cinch, such as `to-lower-ascii`, stay calls.
+
+| What could go wrong | What rules it out |
+| --- | --- |
+| `library.ll` or `library.o` is another library's, left from an older build | the build is refused unless each has the hash the base's interfaces record; a unit test. `library.o` is checked in every build, with this option or without |
+| Both are the recorded ones, and `library.o` was made from `library.ll` wrongly | nothing here: the two hashes show that one build wrote both, not that clang compiled the IR rightly |
+| An object built with other scalars is taken from the cache | the bitcode's file is named by its digest, and the name is in the object's key |
+| Two builds on one shared cache compile their scalars at once, perhaps with one process number each in its own sandbox | each compiles in its own place in OUT, and puts the finished file in the cache whole, under a lock; a unit test |
+| A function does more than arithmetic | the rule takes a fixed list of instructions and refuses the rest; a unit test for each kind |
+| A result is undefined for some operands, and inlining it changes the code around it | a function with `nsw`, `nuw`, `exact`, `disjoint`, `nneg`, `samesign` or a `range(..)` is refused; a unit test for each. A shift by the width or more has no such word, and the rule doesn't look for one: at `dd48b4847` and `434950609` each of the 23 variable shifts it takes is masked below its width first |
+| A primitive's attributes differ from its caller's | the library's attributes are left behind, and a primitive with a `target-` attribute is not taken; clang gives each copy its caller's target |
+| clang makes something wrong of code it could not see before | the port's own tests and conformance, run on the build that ships |
+| Arithmetic on a secret, once inlined, becomes a branch or an address that depends on it | nothing here, and neither conformance nor a proof would show it. Leave the option off for cryptography until the machine code has been read again |
+
+The option is outside every published claim: those are about the source and Stage 3's check of it. A port that
+turns it on runs its whole conformance and its exports with it on, and its records say so. A published figure
+names the option, and no table mixes builds with it and without it. Every program gets a note beside it,
+`PROGRAM.build.json`, with its digest and how it was built, which a port's timing record reads. The two take their names in OUT together.
 
 ## Library mode
 
