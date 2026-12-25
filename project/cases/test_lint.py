@@ -64,6 +64,15 @@ class Lint(unittest.TestCase):
         self.one('lent-out', 'codec.cinch:6: ', module=MODULE.replace('(lent-at out)', 'out'))
         self.assertEqual(self.found(module=MODULE.replace('lent-out b (lent-at out) cap', 'lent-out b\n    (lent-at out) cap')), [])
 
+    def test_import(self):
+        listed = MODULE.replace('(block-unpack)', '(\n  Fault (..), block-unpack)')
+        self.one('import', 'codec.cinch:2: ', module=listed)
+        self.assertEqual(self.found(module=MODULE.replace('\nunpack:', '\nexport Fault (..)\n\nunpack:', 1)), [])
+
+    def test_negate(self):
+        self.one('negate', 'codec.cinch:7: ', module=MODULE.replace('wrapping-sub-i64 0 c', '0 - c'))
+        self.assertEqual(self.found(module=MODULE.replace('wrapping-sub-i64 0 c', '10 - c')), [])
+
     def test_form(self):
         old = {'name': 'old', 'export': 'unpack', 'input': 'a.bin', 'args': [-1], 'error': 1}
         self.one('form', '(and 1 more) the bytes go in `args`', cases=[*GOOD, old, {**old, 'name': 'older'}])

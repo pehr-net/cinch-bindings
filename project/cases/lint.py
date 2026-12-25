@@ -14,6 +14,8 @@ when it was met, under the rule's name.
 
     symbol     a C symbol Stage 3 reserves
     lent-out   the output buffer handed to route/lent's `lent-out` as a pointer, not an address
+    import     a type's constructors imported as `T (..)`
+    negate     a refusal code negated as `0 - code`
     form       a case that is not in the form check.py reads
     name       a case calls a function the library does not have under that name
     arguments  a case's arguments are not the ones the function takes
@@ -121,10 +123,21 @@ def module_faults(path, lines, found):
     # A call's arguments may stand on the indented lines after it.
     for n, line in enumerate(lines, 1):
         code = code_of(line)
+        if '(..)' in code.replace(' ', '') and in_import(lines, n):
+            yield f'import {path}:{n}: Stage 3 does not take `T (..)` in an import; name each constructor beside the type'
+        if re.search(r'(?<![\w)\]] )(?<![\w-])0 - ', code):
+            yield f'negate {path}:{n}: Stage 3 refuses `0 - code` here; write `wrapping-sub-i64 0 (code)`, from data/machine'
         if re.search(r'(?<![\w/-])(?:lent/)?lent-out\b', code) and not code.startswith(('import', 'export')):
             call = ' '.join([code, *(code_of(more) for more in lines[n:n + 3] if more.startswith((' ', '\t')))])
             if 'lent-at' not in call:
                 yield f'lent-out {path}:{n}: `lent-out` takes the address of the output buffer; write `lent-out b (lent-at out) cap`'
+
+
+def in_import(lines, n):
+    """Whether line `n` belongs to an `import`, whose list may run on over indented lines."""
+    while n > 1 and lines[n - 1].startswith((' ', '\t', ')')):
+        n -= 1
+    return lines[n - 1].startswith('import')
 
 
 def argument_faults(export, args):
