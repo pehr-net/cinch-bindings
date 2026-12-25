@@ -56,6 +56,10 @@ run the conformance program that way, on an input of millions of the format's sm
 Reading the source does not find the first one, nor does looking for functions that call themselves,
 since the call goes through the helper. The run above does, and so does a backtrace.
 
+The library itself is held to it by a long route case: an export that reads or writes a sequence has one of
+about a million bytes of the format's smallest items, answered by another implementation (cinch-ports'
+README, x2). The `exports` step runs it on 2 MiB.
+
 ## In the packages
 
 | lint | What was seen | Why | Fix | Met in |
