@@ -15,8 +15,9 @@
 //!
 //! *Lifetime*: `OUT/.work/N.PID` is working state, removed when its build or program ends, a failed
 //! one too. A killed process leaves its own, which the next build into OUT removes: it takes the
-//! lock N first, and leaves the directory alone when it cannot. The empty lock files stay, since
-//! a removed one could be locked by two.
+//! lock N first, and leaves the directory alone when it cannot. One it cannot remove, since that
+//! process's compiler may still write there, it names on stderr and leaves to the build after it.
+//! The empty lock files stay, since a removed one could be locked by two.
 use cinch_bootstrap::sys::{flock_file, LOCK_EX, LOCK_NB};
 use std::{
     fs, io,
@@ -106,7 +107,8 @@ impl Work {
         Ok(Work { out: out.to_owned(), dir, made, number, _lock: held })
     }
 
-    /// Removes the places that killed processes left.
+    /// Removes the places that killed processes left. One that will not go fails no build: it is
+    /// said, and left to the next.
     fn sweep(places: &Path) -> Result<(), String> {
         for entry in at("read", places, fs::read_dir(places))?.flatten() {
             if !entry.path().is_dir() {
@@ -114,7 +116,9 @@ impl Work {
             }
             let Some(number) = entry.file_name().to_str().and_then(|n| n.split('.').next()?.parse().ok()) else { continue };
             if let Some(_held) = lock(places, number)? {
-                clear(&entry.path())?;
+                if let Err(e) = clear(&entry.path()) {
+                    eprintln!("cinch-project: left for the next build: {e}");
+                }
             }
         }
         Ok(())
@@ -222,6 +226,25 @@ mod tests {
         drop(Work::take(&out, false).unwrap());
         assert!(!left.exists() && live.dir.is_dir());
         drop((first, live));
+        fs::remove_dir_all(&out).unwrap();
+    }
+
+    /// Not to be run as root, whom a directory's mode does not stop.
+    #[test]
+    fn a_leftover_that_will_not_go_fails_no_build() {
+        use std::os::unix::fs::PermissionsExt;
+        let out = out("stuck");
+        let (left, other) = (out.join(".work/3.1"), out.join(".work/4.1"));
+        let mode = |bits| fs::set_permissions(&left, fs::Permissions::from_mode(bits)).unwrap();
+        fs::create_dir_all(left.join("pass")).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        mode(0o500);
+        let first = Work::take(&out, false).unwrap();
+        assert!(first.dir == out && left.exists() && !other.exists());
+        drop(first);
+        mode(0o700);
+        drop(Work::take(&out, false).unwrap());
+        assert!(!left.exists());
         fs::remove_dir_all(&out).unwrap();
     }
 }
