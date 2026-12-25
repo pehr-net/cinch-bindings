@@ -1,6 +1,6 @@
 # A port's library for its users: four packages from one build
 
-A proposal, for the hub and Pehr to settle before anything is built. Building it waits for the
+A proposal, to be decided before anything is built. Building it waits for the
 export pilot (cinch-ports `exports/work`, docs/callable.md) to make one wheel and one crate
 work for DEFLATE inflate.
 
@@ -171,7 +171,7 @@ native library once, and the languages over it.
   build and nix flake check; diffoscope for reproducibility. Our code only lays out files
   and reads the port's data.
 - j3. **Nothing is published by any step.** PyPI, crates.io and a public apt or Nix cache
-  are Pehr's decision per item, as project/README.md's "Publishing, step by step" already
+  are each to be decided, as project/README.md's "Publishing, step by step" already
   says. Our own apt repository on devops counts as private.
 
 ## d5. What each target reads, and how it is tested
@@ -213,9 +213,9 @@ tree:
 - l5. **Reproducibility (f3)** for the wheel and the crate: two builds, on chatg and cincha,
   compared by diffoscope.
 
-## For the hub and Pehr to settle
+## To be decided
 
-- h1. **The four recommendations below.** Each needs Pehr's yes or no.
+- h1. **The four recommendations below.** Each is to be decided.
 - h2. **Debian and Nix build from source** with our pinned Cinch compiler, in our apt
   repository and our flake, rather than repackaging the prebuilt library. This is the only
   form either ecosystem accepts in its own archive later.
@@ -270,7 +270,7 @@ Nothing here is registered or published. m1 to m4 are in the order to do them.
   error from mypy at the import until they silence it. With it, nothing.
 - **What needs a ruling:** our rule is never to generate code. A stub declares types and never
   runs, it is made afresh for every wheel, and nobody edits or keeps a copy, so this page takes it
-  as data, like the exports list. If Pehr reads it as code, the answer is no stub, and the
+  as data, like the exports list. If it is read as code instead, the answer is no stub, and the
   package's page says so.
 
 ### m4. Names: `cinch-<library>` on both, after asking Cinch's authors
@@ -287,7 +287,7 @@ Nothing here is registered or published. m1 to m4 are in the order to do them.
 - **What it costs users:** some will take the packages for official. Each page's first paragraph
   should say they are independent, as NOTICE does.
 - **Not checked:** whether the names are free. That means asking the registries about names we
-  have not announced, so it waits for Pehr.
+  have not announced, so it waits until the names are decided.
 - **Before the first crate:** the macro crate is published once, ahead of every library, since
   each pins it by exact version. A change to it then needs a new version, and its `repository`
   still names cinch-arrow.
