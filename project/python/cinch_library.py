@@ -24,8 +24,11 @@ small, and raises CinchError with the export's code when it returns a negative n
 result is `{ status: I64 | status <= 0 }` returns None for 0 and raises the same way. Under
 `CINCH_LEAK_CHECK=1` the library's leak check runs when the interpreter exits
 and writes its `cinch-leak:` line to stderr. docs/route-types.md in
-cinch-arrow lists every type. The memory a call lends is the object's own, or a copy where that
-costs less or its bytes are not in one run (a memoryview with a step). It is read during the call only, which is the rule an export keeps (cinch-bindings' project/README.md, "Library mode").
+cinch-arrow lists every type. A long read-only buffer (a slice
+of `bytes`, a read-only map) is lent as it is. Any other is copied first, so a `bytearray` another
+thread rewrites during the call is read as it was before or after, never as a mix. Memory lent is
+read during the call only, which is the rule an export keeps (cinch-bindings' project/README.md,
+"Library mode").
 ctypes releases the GIL around each call, and an export may be called from several threads.
 """
 
@@ -91,14 +94,23 @@ _BUFFER = _buffer_calls()
 _COPY_UNDER = 1 << 16   # bytes: below it a copy costs less than holding the buffer
 
 
+def _fixed(value):
+    """Whether an object's bytes are read-only, and so its owner's when it is a view: a read-only view
+    of a `bytearray` can still change."""
+    view = memoryview(value)
+    return view.readonly and (view.obj is value or view.obj is None or memoryview(view.obj).readonly)
+
+
 def _lend(name, parameter, value, held):
     """The address and length of an argument's bytes. `held` keeps what must outlive the call: the
-    `bytes`, or a hold on the object's own buffer, under which a `bytearray` cannot be resized."""
+    `bytes`, or a hold on the object's own buffer. Only a read-only buffer is lent: ctypes releases the
+    GIL for the call, when another thread may rewrite a writable one, while a copy made here, under
+    the GIL, holds one content."""
     value = _as_contents(name, parameter, value)
     if type(value) is bytes:
         held.append(value)
         return value, len(value)
-    if _BUFFER is not None and memoryview(value).nbytes >= _COPY_UNDER:
+    if _BUFFER is not None and memoryview(value).nbytes >= _COPY_UNDER and _fixed(value):
         view = _View()
         try:
             _BUFFER[0](value, ctypes.byref(view), 0)
