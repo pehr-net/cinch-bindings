@@ -34,6 +34,20 @@ prim lent-u8: RawPtr U8 -> I64 -> U8
     ret i8 %v
   }
 
+-- | The eight bytes at byte `i`, the first one lowest, as `load-le64-at` reads a `Bytes`.
+prim lent-le64: RawPtr U8 -> I64 -> U64
+  unsafe llvm {
+    %q = getelementptr i8, ptr %0, i64 %1
+    %v = load i64, ptr %q, align 1
+    %r = call i64 @llvm.bswap.i64(i64 %v)
+    ret i64 %r
+  } when endian big
+  unsafe llvm {
+    %q = getelementptr i8, ptr %0, i64 %1
+    %v = load i64, ptr %q, align 1
+    ret i64 %v
+  }
+
 prim lent-is-null: RawPtr U8 -> Bool
   unsafe llvm {
     %z = icmp eq ptr %0, null
@@ -56,9 +70,30 @@ prim lent-store-u8: I64 -> I64 -> U8 -> [IO] Unit
     ret void
   }
 
+prim lent-store-le64: I64 -> I64 -> U64 -> [IO] Unit
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    %v = call i64 @llvm.bswap.i64(i64 %2)
+    store i64 %v, ptr %q, align 1
+    ret void
+  } when endian big
+  unsafe llvm {
+    %p = inttoptr i64 %0 to ptr
+    %q = getelementptr i8, ptr %p, i64 %1
+    store i64 %2, ptr %q, align 1
+    ret void
+  }
+
 -- | Whether the caller lent no memory at all.
 lent-null: RawPtr U8 -> Bool
 lent-null p = lent-is-null p
+
+-- | `k` words from byte `i`, then `rest` bytes.
+push-words: RawPtr U8 -> Nat -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
+push-words p rest k i bb =
+  if k == 0 then push-lent p rest i bb
+    else push-words p rest (k - 1) (wrapping-add-i64 i 8) (bytes-builder/push-u64-le bb (lent-le64 p i))
 
 push-lent: RawPtr U8 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
 push-lent p k i bb =
@@ -70,7 +105,20 @@ push-lent p k i bb =
 lent-bytes: RawPtr U8 -> I64 -> Bytes
 lent-bytes p len =
   if lent-is-null p || len <= 0 then bytes/new 0
-    else bytes-builder/finish (push-lent p (nat/from-i64 len) 0 (bytes-builder/with-capacity len))
+    else let words = wrapping-shr-i64 len 3 in
+      let rest = nat/from-i64 (bit-and-i64 len 7) in
+      bytes-builder/finish (push-words p rest (nat/from-i64 words) 0 (bytes-builder/with-capacity len))
+
+-- | `k` words of `b` from byte `i`, then `rest` bytes.
+store-words: Bytes -> I64 -> Nat -> Nat -> I64 -> [IO] Unit
+store-words b out rest k i =
+  if k == 0 then store-from b out rest i
+    else
+      let n = bytes/len b in
+      if 8 <= n && 0 <= i && nat/from-i64 i <= n - 8 then do
+        lent-store-le64 out i (bytes/load-le64-at b i)
+        store-words b out rest (k - 1) (wrapping-add-i64 i 8)
+      else ()
 
 store-from: Bytes -> I64 -> Nat -> I64 -> [IO] Unit
 store-from b out k i =
@@ -88,7 +136,7 @@ lent-out b out cap = do
   let room = if out == 0 then 0 else cap
   if n > room then n
     else do
-      store-from b out (nat/from-i64 n) 0
+      store-words b out (nat/from-i64 (bit-and-i64 n 7)) (nat/from-i64 (wrapping-shr-i64 n 3)) 0
       n
 
 -- | The status that refuses with `code`, a positive number. A code that is not positive still
