@@ -24,8 +24,12 @@ small, and raises CinchError with the export's code when it returns a negative n
 result is `{ status: I64 | status <= 0 }` returns None for 0 and raises the same way. Under
 `CINCH_LEAK_CHECK=1` the library's leak check runs when the interpreter exits
 and writes its `cinch-leak:` line to stderr. docs/route-types.md in
-cinch-arrow lists every type. The memory a call lends is read during the call
-only, which is the rule an export keeps (cinch-bindings' project/README.md, "Library mode").
+cinch-arrow lists every type. A long read-only buffer (a slice
+of `bytes`, a read-only map) is lent as it is, and any other is copied first. So if another thread
+changes a `bytearray`, or another writable Python buffer, during a call, the answer is for its
+contents at one moment. This does not cover a read-only map whose file another process rewrites, or
+a library's read-only view of its own writable memory. Memory lent is read during the call only, which is the rule an export keeps (cinch-bindings' project/README.md,
+"Library mode").
 ctypes releases the GIL around each call, and an export may be called from several threads.
 """
 
@@ -36,6 +40,7 @@ import json
 import operator
 import os
 import pathlib
+import sys
 
 _HERE = pathlib.Path(__file__).resolve().parent
 _C = {
@@ -68,9 +73,65 @@ def _integer(name, kind, value):
     return n
 
 
-def _as_bytes(name, parameter, value):
-    """The `bytes` lent for an argument. A subclass is copied: its `__len__` may say other than
-    the buffer ctypes passes."""
+class _View(ctypes.Structure):
+    """CPython's Py_buffer (Include/pybuffer.h, in the stable ABI since 3.11)."""
+    _fields_ = [('buf', ctypes.c_void_p), ('obj', ctypes.c_void_p), ('len', ctypes.c_ssize_t),
+                ('itemsize', ctypes.c_ssize_t), ('readonly', ctypes.c_int), ('ndim', ctypes.c_int),
+                ('format', ctypes.c_void_p), ('shape', ctypes.c_void_p), ('strides', ctypes.c_void_p),
+                ('suboffsets', ctypes.c_void_p), ('internal', ctypes.c_void_p)]
+
+
+def _buffer_calls():
+    """CPython's own calls that hold and release an object's buffer, or None elsewhere."""
+    if sys.implementation.name != 'cpython':
+        return None
+    hold, release = ctypes.pythonapi.PyObject_GetBuffer, ctypes.pythonapi.PyBuffer_Release
+    hold.argtypes, hold.restype = [ctypes.py_object, ctypes.POINTER(_View), ctypes.c_int], ctypes.c_int
+    release.argtypes, release.restype = [ctypes.POINTER(_View)], None
+    return hold, release
+
+
+_BUFFER = _buffer_calls()
+_COPY_UNDER = 1 << 16   # bytes: below it a copy costs less than holding the buffer
+
+
+def _fixed(value):
+    """Whether an object's bytes are read-only, and so its owner's when it is a view: a read-only view
+    of a `bytearray` can still change."""
+    view = memoryview(value)
+    return view.readonly and (view.obj is value or view.obj is None or memoryview(view.obj).readonly)
+
+
+def _lend(name, parameter, value, held):
+    """The address and length of an argument's bytes. `held` keeps what must outlive the call: the
+    `bytes`, or a hold on the object's own buffer. Only a read-only buffer is lent: ctypes releases the
+    GIL for the call, when another thread may rewrite a writable one, while a copy made here, under
+    the GIL, holds one content."""
+    value = _as_contents(name, parameter, value)
+    if type(value) is bytes:
+        held.append(value)
+        return value, len(value)
+    if _BUFFER is not None and memoryview(value).nbytes >= _COPY_UNDER and _fixed(value):
+        view = _View()
+        try:
+            _BUFFER[0](value, ctypes.byref(view), 0)
+        except BufferError:   # not one run of bytes: copied below
+            pass
+        else:
+            held.append(view)
+            return view.buf, view.len
+    held.append(memoryview(value).tobytes())
+    return held[-1], len(held[-1])
+
+
+def _give_back(held):
+    for one in held:
+        if isinstance(one, _View):
+            _BUFFER[1](ctypes.byref(one))
+
+
+def _as_contents(name, parameter, value):
+    """An argument as the object holding its bytes; a name or text as `bytes`."""
     if isinstance(value, (str, os.PathLike)):
         role = parameter.rsplit('_', 1)[-1]
         if role == 'path':
@@ -79,7 +140,7 @@ def _as_bytes(name, parameter, value):
             value = value.encode()
         else:
             raise TypeError(f'{name}(): {parameter} must be a bytes-like object, not {type(value).__name__}')
-    return value if type(value) is bytes else memoryview(value).tobytes()
+    return value
 
 
 def _unsupported(export):
@@ -119,19 +180,14 @@ def _bind(library, export, read_bytes):
     signature = inspect.Signature(
         [inspect.Parameter(a['name'], inspect.Parameter.POSITIONAL_OR_KEYWORD) for a in args])
 
-    def call(*values, **keywords):
-        try:
-            bound = signature.bind(*values, **keywords)
-        except TypeError as e:
-            raise TypeError(f"{export['name']}(): {e}") from None
+    def run(values, held):
         words = [None] * len(params)
         lent = 0
-        for arg, value in zip(args, bound.args):
+        for arg, value in zip(args, values):
             at = arg['params']
             if arg['kind'] == 'bytes':
-                raw = _as_bytes(export['name'], arg['name'], value)
-                words[at[0]], words[at[1]] = raw, len(raw)
-                lent += len(raw)
+                words[at[0]], words[at[1]] = _lend(export['name'], arg['name'], value, held)
+                lent += words[at[1]]
             elif arg['kind'] in _RANGE:
                 words[at[0]] = _integer(export['name'], arg['kind'], value)
             elif arg['kind'] == 'bool':
@@ -159,6 +215,17 @@ def _bind(library, export, read_bytes):
             if n <= cap:
                 return buffer.raw[:n]
             cap = n
+
+    def call(*values, **keywords):
+        try:
+            bound = signature.bind(*values, **keywords)
+        except TypeError as e:
+            raise TypeError(f"{export['name']}(): {e}") from None
+        held = []
+        try:
+            return run(bound.args, held)
+        finally:
+            _give_back(held)
 
     call.__name__ = call.__qualname__ = export['name']
     call.__doc__ = (f"Cinch `{export['cinch']}: {export['type']}`, "

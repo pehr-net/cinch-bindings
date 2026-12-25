@@ -19,11 +19,10 @@
 -- `foreign export` line both spell it so.
 
 import data/bytes as bytes
-import data/bytes-builder as bytes-builder
-import data/bytes-builder (BytesBuilder)
 import data/core as core
-import data/machine as machine
+import data/machine (bit-and-i64)
 import data/nat as nat
+import foreign/managed (with-alive)
 
 export lent-null, lent-bytes, lent-at, lent-out, refused
 
@@ -32,6 +31,20 @@ prim lent-u8: RawPtr U8 -> I64 -> U8
     %q = getelementptr i8, ptr %0, i64 %1
     %v = load i8, ptr %q, align 1
     ret i8 %v
+  }
+
+-- | The eight bytes at byte `i`, the first one lowest, as `load-le64-at` reads a `Bytes`.
+prim lent-le64: RawPtr U8 -> I64 -> U64
+  unsafe llvm {
+    %q = getelementptr i8, ptr %0, i64 %1
+    %v = load i64, ptr %q, align 1
+    %r = call i64 @llvm.bswap.i64(i64 %v)
+    ret i64 %r
+  } when endian big
+  unsafe llvm {
+    %q = getelementptr i8, ptr %0, i64 %1
+    %v = load i64, ptr %q, align 1
+    ret i64 %v
   }
 
 prim lent-is-null: RawPtr U8 -> Bool
@@ -48,11 +61,12 @@ prim lent-at: RawPtr U8 -> I64
     ret i64 %r
   }
 
-prim lent-store-u8: I64 -> I64 -> U8 -> [IO] Unit
+-- | `n` bytes from the address `src` to the address `out`, the caller's memory.
+prim copy-out: I64 -> I64 -> I64 -> [IO] Unit
   unsafe llvm {
-    %p = inttoptr i64 %0 to ptr
-    %q = getelementptr i8, ptr %p, i64 %1
-    store i8 %2, ptr %q, align 1
+    %d = inttoptr i64 %0 to ptr
+    %s = inttoptr i64 %1 to ptr
+    call void @llvm.memmove.p0.p0.i64(ptr %d, ptr %s, i64 %2, i1 false)
     ret void
   }
 
@@ -60,25 +74,45 @@ prim lent-store-u8: I64 -> I64 -> U8 -> [IO] Unit
 lent-null: RawPtr U8 -> Bool
 lent-null p = lent-is-null p
 
-push-lent: RawPtr U8 -> Nat -> I64 -> BytesBuilder %1 -> BytesBuilder
-push-lent p k i bb =
-  if k == 0 then bb
-    else push-lent p (k - 1) (wrapping-add-i64 i 1) (bytes-builder/push-u8 bb (lent-u8 p i))
+-- | Up to 2^`d` words from byte `i` into `b`, as many as it has room for; the place reached. It
+-- recurses `d` deep, whatever the length: an export runs on its caller's stack.
+#[decreases(d)]
+fill-words: RawPtr U8 -> Bytes -> Nat -> I64 -> I64
+fill-words p b d i =
+  let n = bytes/len b in
+  if 8 <= n && 0 <= i && nat/from-i64 i <= n - 8 then
+    if d == 0 then
+      let _ = bytes/store-le64-at b i (lent-le64 p i) in
+      wrapping-add-i64 i 8
+    else
+      let half = fill-words p b (d - 1) i in
+      fill-words p b (d - 1) half
+  else i
 
--- | A copy of the `len` bytes the caller lent at `p`; empty when `len` is not positive or `p`
--- is null.
+-- | `k` bytes from byte `i` into `b`; the place reached.
+#[decreases(k)]
+fill: RawPtr U8 -> Bytes -> Nat -> I64 -> I64
+fill p b k i =
+  if k == 0 then i
+    else if 0 <= i && i < bytes/len-i64 b then
+      let _ = bytes/set-u8-at b i (lent-u8 p i) in
+      fill p b (k - 1) (wrapping-add-i64 i 1)
+    else i
+
+count: I64 -> Nat
+count n = if 0 <= n then nat/from-i64 n else 0
+
+-- | A copy of the `len` bytes the caller lent at `p`, each loaded once: whoever else can write that
+-- memory cannot show a check one value of a byte and its use another. Empty when `len` is not
+-- positive or `p` is null.
 lent-bytes: RawPtr U8 -> I64 -> Bytes
 lent-bytes p len =
   if lent-is-null p || len <= 0 then bytes/new 0
-    else bytes-builder/finish (push-lent p (nat/from-i64 len) 0 (bytes-builder/with-capacity len))
-
-store-from: Bytes -> I64 -> Nat -> I64 -> [IO] Unit
-store-from b out k i =
-  if k == 0 then ()
-    else if 0 <= i && i < bytes/len-i64 b then do
-      lent-store-u8 out i (bytes/get-u8-at b i)
-      store-from b out (k - 1) (wrapping-add-i64 i 1)
-    else ()
+    else
+      let b = bytes/new (nat/from-i64 len) in
+      let at = fill-words p b 60 0 in
+      let end = fill p b (count (wrapping-sub-i64 len at)) at in
+      if end == len then b else bytes/new 0
 
 -- | `b` written into the `cap` bytes the caller lent at the address `out` when it fits, and its
 -- length either way. Address 0, a null buffer, holds nothing, whatever `cap` says.
@@ -88,7 +122,8 @@ lent-out b out cap = do
   let room = if out == 0 then 0 else cap
   if n > room then n
     else do
-      store-from b out (nat/from-i64 n) 0
+      -- `with-alive`: an address keeps nothing alive.
+      with-alive b (copy-out out (bytes/bytes-data b) n)
       n
 
 -- | The status that refuses with `code`, a positive number. A code that is not positive still
