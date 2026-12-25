@@ -1,0 +1,8 @@
+-- | Python's `binascii.hexlify`, from the standard library's hexadecimal encoder.
+import data/core
+import text/hex as hex
+
+hexlify: Bytes -> Bytes
+hexlify bytes = hex/encode-bytes bytes
+
+foreign export ccall "hx_hexlify" hexlify: Bytes -> Bytes
