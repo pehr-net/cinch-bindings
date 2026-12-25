@@ -276,8 +276,9 @@ meant. It is not a type checker: a clean run does not say that the library build
 cargo build --release --manifest-path ../cinch-bindings/project/Cargo.toml
 ```
 
-Build `cinch-project` again whenever you update this repository: an older one does not find newer
-`route/` modules. The maintainers run both steps through scripts of their own, so tell us if these two
+The second downloads the crates it needs the first time, so it needs the network then. Build
+`cinch-project` again on every machine whenever you update this repository: an older one does not find
+newer `route/` modules. The maintainers run both steps through scripts of their own, so tell us if these two
 lines are not enough.
 
 **Then a wheel alone**, the shorter way to a first mistake:

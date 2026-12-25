@@ -4,7 +4,7 @@
 -- Refusal codes: 1 the text ends inside a pair of digits; 2 a byte is not a hexadecimal digit; 3 the
 -- answer would be longer than `max-out`.
 
-import data/bytes as bytes
+import data/bytes (len-i64)
 import data/core (None, Option, Some)
 import data/machine (wrapping-shl-i64)
 import route/lent (lent-at, lent-bytes, lent-out, refused)
@@ -22,7 +22,9 @@ within size max-out = max-out < 0 || size <= max-out
 
 encode: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
 encode input len max-out out cap =
-  if within (wrapping-shl-i64 len 1) max-out then lent-out (encode-bytes (lent-bytes input len)) (lent-at out) cap
+  let b = lent-bytes input len in
+  -- The size is b's own and not `len`: a null pointer is read as no bytes, whatever its length says.
+  if within (wrapping-shl-i64 (len-i64 b) 1) max-out then lent-out (encode-bytes b) (lent-at out) cap
   else refused 3
 
 decode: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
