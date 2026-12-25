@@ -43,6 +43,7 @@ function (`src/scalars.rs`). Library functions written in Cinch, such as `to-low
 | Both are the recorded ones, and `library.o` was made from `library.ll` wrongly | nothing here: the two hashes show that one build wrote both, not that clang compiled the IR rightly |
 | An object built with other scalars is taken from the cache | the bitcode's file is named by its digest, and the name is in the object's key |
 | A function does more than arithmetic | the rule takes a fixed list of instructions and refuses the rest; a unit test for each kind |
+| A result is undefined for some operands, and inlining it changes the code around it | a function with `nsw`, `nuw`, `exact`, `disjoint`, `nneg`, `samesign` or a `range(..)` is refused; a unit test for each. A shift by the width or more has no such word, and the rule doesn't look for one: at `dd48b4847` and `434950609` each of the 23 variable shifts it takes is masked below its width first |
 | A primitive's attributes differ from its caller's | the library's attributes are left behind, and a primitive with a `target-` attribute is not taken; clang gives each copy its caller's target |
 | clang makes something wrong of code it could not see before | the port's own tests and conformance, run on the build that ships |
 | Arithmetic on a secret, once inlined, becomes a branch or an address that depends on it | nothing here, and neither conformance nor a proof would show it. Leave the option off for cryptography until the machine code has been read again |

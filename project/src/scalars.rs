@@ -125,8 +125,13 @@ fn parameter(p: &str) -> bool {
             .is_some_and(|(ty, arg)| integer(ty) && arg.strip_prefix("noundef ").unwrap_or(arg).starts_with('%'))
 }
 
+const UNDEFINED: [&str; 6] = ["nsw", "nuw", "exact", "disjoint", "nneg", "samesign"];
+
 /// The one function a body calls, `Some(None)` for a body of arithmetic alone, and `None` for one
 /// that does anything else.
+///
+/// A word that makes a result undefined for some operands (`nsw`, a return `range(..)`) is refused
+/// too: inlined, such a result can change the code around it, which a call hides.
 fn callee(body: &str) -> Option<Option<&str>> {
     let mut found = None;
     for line in body.lines().map(str::trim) {
@@ -134,6 +139,9 @@ fn callee(body: &str) -> Option<Option<&str>> {
             continue;
         }
         let (_, value) = line.strip_prefix('%')?.split_once(" = ")?;
+        if value.contains("range(") || value.split(' ').any(|w| UNDEFINED.contains(&w)) {
+            return None;
+        }
         match value.split_once(' ')?.0 {
             "add" | "sub" | "mul" | "and" | "or" | "xor" | "shl" | "ashr" | "lshr" | "icmp" | "select" | "trunc"
             | "zext" | "sext" | "bitcast"
@@ -182,6 +190,12 @@ mod tests {
             ("#3", "%r = udiv i64 1, %x"),
             ("#3", "br label %next"),
             ("#3", "%r = add i64 %x, 1, !dbg !7"),
+            ("#3", "%r = add nsw i64 %x, 1"),
+            ("#3", "%r = shl nuw i64 %x, 1"),
+            ("#3", "%r = lshr exact i64 %x, 1"),
+            ("#3", "%r = or disjoint i64 %x, 1"),
+            ("#3", "%r = zext nneg i32 %y to i64"),
+            ("#3", "%r = icmp samesign ult i64 %x, 1"),
             ("#4", "%r = add i64 %x, 1"),
             ("#5", "%r = add i64 %x, 1"),
         ] {
@@ -191,6 +205,9 @@ mod tests {
             + &function("b", "#3", "%r = call i64 @\"a\"(i64 %x)")
             + &function("c", "#3", "%r = call i64 @\"b\"(i64 %x)");
         assert_eq!(names(&chain), ["a", "b"], "one call deep");
+        let ranged = function("a", "#3", "%r = add i64 %x, 1")
+            + &function("b", "#3", "%r = call range(i64 0, 9) i64 @\"a\"(i64 %x)");
+        assert_eq!(names(&ranged), ["a"], "a result outside its range is undefined");
         assert!(names("\ndefine double @\"d\"(double %x) #3 {\n  ret double %x\n}\n").is_empty());
     }
 
