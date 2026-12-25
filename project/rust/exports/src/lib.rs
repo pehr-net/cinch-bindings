@@ -12,10 +12,10 @@
 //! caller lends, a `RawPtr U8` named `out` and the integer `cap` after it, returns
 //! `Result<Vec<u8>, Error>`: the function lends the buffer, sized from the call's byte-string
 //! arguments and lent again at the size the export asks for when it was too small, and
-//! returns `Err(Error { code })` when the export returns a negative number. Each such export
-//! whose other arguments are one byte string followed by integers is also listed by name in
-//! `bytes_export(name)`, so a fixed harness can run a library's cases from data
-//! (cinch-bindings' project/cases/check.rs). `leak_check()` runs the library's
+//! returns `Err(Error { code })` when the export returns a negative number. Every export whose
+//! arguments are byte strings and integers and whose result is one or the other is also called
+//! by name through the hidden `cases::call(name, args)`, so a fixed harness can run a library's
+//! cases from data (cinch-bindings' project/cases/check.rs). `leak_check()` runs the library's
 //! leak check: under `CINCH_LEAK_CHECK=1` it writes the `cinch-leak:` line to stderr, and it
 //! returns false when blocks leaked. Such a function is safe to call: an export reads the
 //! memory a call lends during the call only, runs on the caller's thread and cannot unwind
@@ -134,14 +134,30 @@ fn bind(export: &Value, runtime: Option<&Runtime>) -> Option<(Tokens, Tokens, Op
     let mut c_types: Vec<Tokens> = params.iter().map(|p| rust_type(p.get("c")?.as_str()?)).collect::<Option<_>>()?;
     let (mut inputs, mut prepare, mut words, mut raw) = (vec![], vec![], vec![], false);
     let (mut lent, mut out) = (vec![], false);
-    // The shape `bytes_export` lists: one byte string, then integers, each with its type.
-    let (mut kinds, mut ints) = (vec![], vec![]);
+    // What `cases::call` matches, converts and passes on, while every argument is one it takes.
+    let (mut patterns, mut converts, mut passed, mut listed) = (vec![], vec![], vec![], true);
     for arg in args {
         let at = Ident::new_raw(text(arg, "name"), Span::call_site());
         let index: Vec<usize> = arg.get("params")?.as_array()?.iter().filter_map(|i| i.as_u64().map(|i| i as usize)).collect();
-        kinds.push(text(arg, "kind").to_owned());
-        if !matches!(text(arg, "kind"), "out" | "bytes" | "ptr" | "f32" | "f64") {
-            ints.push(rust_type(text(arg, "kind"))?);
+        let given = Ident::new(&format!("a{}", patterns.len()), Span::call_site());
+        match text(arg, "kind") {
+            "out" => {}
+            "bytes" => {
+                patterns.push(quote!(Arg::Bytes(#given)));
+                passed.push(quote!(#given));
+            }
+            "ptr" | "f32" | "f64" => listed = false,
+            "bool" => {
+                patterns.push(quote!(Arg::Int(#given)));
+                passed.push(quote!(*#given != 0));
+            }
+            kind => {
+                let ty = rust_type(kind)?;
+                let wrong = format!("{} does not hold", text(arg, "name"));
+                patterns.push(quote!(Arg::Int(#given)));
+                converts.push(quote!(let #given = <#ty>::try_from(*#given).map_err(|_| format!("{} {}", #wrong, #given))?;));
+                passed.push(quote!(#given));
+            }
         }
         match text(arg, "kind") {
             "out" => {
@@ -218,14 +234,24 @@ fn bind(export: &Value, runtime: Option<&Runtime>) -> Option<(Tokens, Tokens, Op
             }
         }
     };
-    let shape: Vec<&str> = kinds.iter().filter(|k| *k != "out").map(String::as_str).collect();
-    let listed = out && !raw && shape.first() == Some(&"bytes") && shape.len() == ints.len() + 1;
-    let arm = listed.then(|| {
+    let answer = match (out, result_c) {
+        (true, _) => Some(quote! {
+            match super::#name(#(#passed),*) {
+                Ok(bytes) => Answer::Bytes(bytes),
+                Err(e) => Answer::Refused(e.code),
+            }
+        }),
+        (false, "bytes") => Some(quote!(Answer::Bytes(super::#name(#(#passed),*)))),
+        (false, "ptr" | "void" | "f32" | "f64") => None,
+        (false, _) => Some(quote!(Answer::Int(super::#name(#(#passed),*) as i128))),
+    };
+    let arm = answer.filter(|_| listed && !raw).map(|answer| {
         let key = text(export, "name");
-        let count = ints.len();
-        let at: Vec<usize> = (0..count).collect();
         quote! {
-            #key => Some((#count, |input: &[u8], ints: &[i64]| #name(input, #(ints[#at] as #ints),*))),
+            (#key, [#(#patterns),*]) => {
+                #(#converts)*
+                Ok(#answer)
+            }
         }
     });
     Some((declaration, function, arm))
@@ -278,20 +304,30 @@ pub fn library(_input: TokenStream) -> TokenStream {
             arms.extend(arm);
         }
     }
-    if lends_out {
-        functions.push(quote! {
-            /// The export of this name that takes one byte string and then integers and returns
-            /// bytes, with the number of integers it takes; it is called with the integers as a
-            /// slice of that length. For a harness that runs a library's cases from data.
-            #[allow(clippy::type_complexity)]
-            pub fn bytes_export(name: &str) -> Option<(usize, fn(&[u8], &[i64]) -> ::core::result::Result<::std::vec::Vec<u8>, Error>)> {
-                match name {
+    functions.push(quote! {
+        /// Calls an export by name, for a harness that runs a library's cases from data.
+        #[doc(hidden)]
+        pub mod cases {
+            /// An argument, in the order a caller of the export's function gives them.
+            pub enum Arg<'a> {
+                Bytes(&'a [u8]),
+                Int(i128),
+            }
+
+            pub enum Answer {
+                Bytes(::std::vec::Vec<u8>),
+                Int(i128),
+                Refused(i64),
+            }
+
+            pub fn call(name: &str, args: &[Arg]) -> ::core::result::Result<Answer, ::std::string::String> {
+                match (name, args) {
                     #(#arms)*
-                    _ => None,
+                    _ => Err(format!("no export {name:?} takes these {} arguments from a case", args.len())),
                 }
             }
-        });
-    }
+        }
+    });
     quote! {
         // The manifest, so the crate recompiles when it changes.
         const _: &str = include_str!(#path);
