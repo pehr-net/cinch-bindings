@@ -85,10 +85,13 @@ use cinch_bootstrap::{
     module_build::{self, Base, PassOptions},
     pack_interfaces::PackedInterfaces,
     shard_ir::ObjectCache,
+    sys::{flock_file, LOCK_EX},
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     env, fs,
+    hash::{Hash, Hasher},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{self, Command},
     sync::Arc,
@@ -372,7 +375,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe
     } else {
         let base = Pic { object: &object, sha: &object_sha, target: &target };
-        link_library(a, &out, &root, &runtime, &base, lto, stem, &exported, &route_links)?
+        link_library(a, &out, shared.as_deref().unwrap_or(&out), &root, &runtime, &base, lto, stem, &exported, &route_links)?
     };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",
@@ -440,10 +443,27 @@ const STUB_PREFIX: &str = " prefix <{ i64, i64 }> <{ i64 ";
 const STUB_PREFIX_CLEARED: &str = " prefix <{ i64, i64 }> <{ i64 0, i64 0 }>";
 
 /// `pic.object`, or the copy without stub prefix addresses, compiled from the `library.ll`
-/// beside it into `cache` and kept there, keyed by the object's hash, for every later build.
+/// beside it into `cache` and kept there for every later build: keyed by the object's hash,
+/// clang's version, its arguments and the target, so builds that share a cache share the copy
+/// and none takes one made another way. A build that finds another one making it waits for that
+/// one, since the compile takes the most memory of a library's build. The copy is read-only,
+/// and is trusted as the compiler's own object cache beside it is: whoever can write the cache
+/// can replace it.
 fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
     let ll = pic.object.with_file_name("library.ll");
-    let object = cache.join(format!("library-pic-{}.o", &pic.sha[..16.min(pic.sha.len())]));
+    let version = Command::new(clang).arg("--version").output().map_err(|e| format!("{clang} --version: {e}"))?.stdout;
+    let mut hasher = DefaultHasher::new();
+    // As the seed assembles the library object (`-O2`, a section per unit), position-independent.
+    let flags = ["-target", pic.target, "-O2", "-fPIC", "-ffunction-sections", "-fdata-sections", "-Wno-override-module"];
+    (version, flags, STUB_PREFIX_CLEARED).hash(&mut hasher);
+    let object = cache.join(format!("library-pic-{}-{:016x}.o", &pic.sha[..16.min(pic.sha.len())], hasher.finish()));
+    if object.is_file() {
+        return Ok(object);
+    }
+    fs::create_dir_all(cache).map_err(|e| format!("create {}: {e}", cache.display()))?;
+    let lock = object.with_extension("lock");
+    let guard = fs::File::create(&lock).map_err(|e| format!("create {}: {e}", lock.display()))?;
+    flock_file(&guard, LOCK_EX).map_err(|e| format!("flock {}: {e}", lock.display()))?;
     if object.is_file() {
         return Ok(object);
     }
@@ -461,18 +481,16 @@ fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
         return Ok(pic.object.to_owned());
     }
     cleared.push_str(rest);
-    fs::create_dir_all(cache).map_err(|e| format!("create {}: {e}", cache.display()))?;
-    let source = cache.join("library-pic.ll");
+    let source = object.with_extension("ll");
     fs::write(&source, cleared).map_err(|e| format!("write {}: {e}", source.display()))?;
     let started = Instant::now();
     let partial = object.with_extension("partial");
     let s = |p: &Path| p.to_string_lossy().into_owned();
-    // As the seed assembles the library object (`-O2`, a section per unit), position-independent.
-    run(
-        &[clang.into(), "-target".into(), pic.target.into(), "-O2".into(), "-fPIC".into(), "-ffunction-sections".into(),
-          "-fdata-sections".into(), "-Wno-override-module".into(), "-c".into(), s(&source), "-o".into(), s(&partial)],
-        "compile the library object without stub addresses",
-    )?;
+    let mut argv = vec![clang.to_owned()];
+    argv.extend(flags.map(str::to_owned));
+    argv.extend(["-c".into(), s(&source), "-o".into(), s(&partial)]);
+    run(&argv, "compile the library object without stub addresses")?;
+    fs::set_permissions(&partial, fs::Permissions::from_mode(0o444)).map_err(|e| format!("chmod {}: {e}", partial.display()))?;
     fs::rename(&partial, &object).map_err(|e| format!("rename {}: {e}", partial.display()))?;
     let _ = fs::remove_file(&source);
     eprintln!("cinch-project: library object: {stubs} stub prefixes cleared, {:.1} s -> {}", started.elapsed().as_secs_f64(), object.display());
@@ -489,7 +507,7 @@ fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
 /// object, its symbols made local with the rest; its native libraries go to a shared
 /// library's link, and a static library's caller links them.
 #[allow(clippy::too_many_arguments)]
-fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
+fn link_library(a: &Args, out: &Path, cache: &Path, root: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
     if exports.is_empty() {
         return Err("--lib: the entry and its modules declare no `foreign export ccall`".into());
     }
@@ -521,7 +539,7 @@ fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, l
         )?;
         objects.push(s(&init_o));
     }
-    objects.push(s(&pic_object(base, &out.join("base"), &clang)?));
+    objects.push(s(&pic_object(base, &cache.join("library-pic"), &clang)?));
     objects.extend(route.first().cloned());
     let name = format!("lib{}", stem.replace('-', "_"));
     let started = Instant::now();

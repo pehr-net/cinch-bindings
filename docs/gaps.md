@@ -152,14 +152,12 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
   Cinch, the same through `route/lent`: the export keeps the finished answer and hands over a
   handle, which the loaders read once and release.
 
-## g12. A function that only accepts or refuses must declare a buffer it never fills
+## g12. A function that only accepts or refuses must declare a buffer it never fills (closed)
 
 - **Needed:** `verify` in cinch-ml-dsa and cinch-flatbuffers, `validate` in cinch-protobuf: no
   answer but a refusal, raised or returned as `Err`.
-- **What happens:** the loader and the macro take a negative number for a refusal only when the
-  export has `out` and `cap`. Without them a caller gets a plain integer, and one who does not
-  look at it takes a bad signature for a good one.
-- **Workaround in use:** all three declare `out` and `cap`, never write there, and return 0, so
-  success is an empty byte string.
-- **Smallest change, under way (2026-12-24):** a form of its own for such an export, giving
-  `None` in Python and `Ok(())` in Rust.
+- **What happened:** the loader and the macro took a negative number for a refusal only when the
+  export had `out` and `cap`, so all three declared a buffer they never wrote to.
+- **Closed by:** the result type `{ status: I64 | status <= 0 }`, which gives `None` in Python and
+  `Ok(())` in Rust (docs/callable.md, "Accept or refuse"). cinch-protobuf's `validate` has passed its
+  cases with it from both.

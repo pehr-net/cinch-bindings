@@ -1,0 +1,43 @@
+-- | Hexadecimal text to bytes and back, from the standard library's codec: a whole library that Rust
+-- and Python call, in the forms that build on upstream's Cinch (docs/callable.md).
+--
+-- Refusal codes: 1 the text ends inside a pair of digits; 2 a byte is not a hexadecimal digit; 3 the
+-- answer would be longer than `max-out`.
+
+import data/bytes (len-i64)
+import data/core (None, Option, Some)
+import data/machine (wrapping-shl-i64)
+import route/lent (lent-at, lent-bytes, lent-out, refused)
+import text/hex (Error, InvalidHexByte, OddHexLength, ShortDestination, decode-prefix, encode-bytes)
+
+code: Error -> I64
+code e = case e of
+  OddHexLength -> 1
+  InvalidHexByte _ _ -> 2
+  ShortDestination _ _ -> 3
+
+-- | The most bytes to give back; a negative number sets no limit.
+within: I64 -> I64 -> Bool
+within size max-out = max-out < 0 || size <= max-out
+
+encode: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
+encode input len max-out out cap =
+  let b = lent-bytes input len in
+  -- The size is b's own and not `len`, which may be negative.
+  if within (wrapping-shl-i64 (len-i64 b) 1) max-out then lent-out (encode-bytes b) (lent-at out) cap
+  else refused 3
+
+decode: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
+decode text len out cap = case decode-prefix (lent-bytes text len) of
+  (b, None) -> lent-out b (lent-at out) cap
+  (_, Some e) -> refused (code e)
+
+-- | Whether `text` is hexadecimal: accepted, or refused with a code.
+check: RawPtr U8 -> I64 -> { status: I64 | status <= 0 }
+check text len = case decode-prefix (lent-bytes text len) of
+  (_, None) -> 0
+  (_, Some e) -> refused (code e)
+
+foreign export ccall "hxc_encode" encode: RawPtr U8 -> I64 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
+foreign export ccall "hxc_decode" decode: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64
+foreign export ccall "hxc_check" check: RawPtr U8 -> I64 -> { status: I64 | status <= 0 }

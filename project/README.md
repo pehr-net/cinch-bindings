@@ -45,8 +45,12 @@ What the build does:
   own IR (`library.ll`, beside it) with both words zero, so every caller takes the ordinary
   call, which is what the seed's codegen does itself for a `--shared` build. The copy is
   compiled once per provider object (3.5 minutes on cincha), as the seed assembles it
-  (`-O2`, a section per unit) but position-independent, and kept in `OUT/base` by the
-  object's hash. The shared link never says `-z notext`, so a text relocation would fail it.
+  (`-O2`, a section per unit) but position-independent, and kept in `library-pic/` of the
+  shared cache (`CINCH_SHARED_CACHE`), or of OUT without one, by the object's hash, clang's
+  version and its arguments. Whoever can write that cache can replace the copy, as they can
+  the compiler's own objects there, so a package for release is built without
+  `CINCH_SHARED_CACHE` and makes its own. The shared link never says `-z notext`, so a text relocation
+  would fail it.
 - **A constructor tells the runtime the program counts references**
   (`src/library-init.ll`, an `llvm.global_ctors` entry calling `cinch_reclaim_enable`, made an
   object by llc: no C), the first thing a generated
