@@ -26,6 +26,26 @@ line, and reuses only the shared cache, so its entry, and the bridge of an impor
   is locked and never taken. The empty lock files in
   `OUT/.work` stay.
 
+## Scalar imports
+
+`--scalar-imports` gives clang the standard library's arithmetic at each call site. Without it, a
+primitive such as `wrapping-add-i64` is a call into the library object from every module of a
+program, since Stage 3 compiles a module at a time. It is the step upstream's bootstrap makes for the
+compiler's own build under `CINCH_SCALAR_IMPORTS=1`, needs no change to the compiler, and is off unless
+asked for. At `--opt 0` it does nothing.
+
+It takes only one-block functions on integers, with no memory access and at most one call of another such
+function (`src/scalars.rs`). Library functions written in Cinch, such as `to-lower-ascii`, stay calls.
+
+| What could go wrong | What rules it out |
+| --- | --- |
+| `library.ll` is another library's, left from an older build | the build is refused unless its hash is the one the base's interfaces record; a unit test |
+| `library.ll` is the right one, and `library.o` was made from it wrongly | nothing here. Both come from one build, and the hash covers the IR alone |
+| An object built with other scalars is taken from the cache | the bitcode's file is named by its digest, and the name is in the object's key |
+| A function does more than arithmetic | the rule takes a fixed list of instructions and refuses the rest; a unit test for each kind |
+| A primitive's attributes differ from its caller's | the library's attributes are left behind, and a primitive with a `target-` attribute is not taken; clang gives each copy its caller's target |
+| clang makes something wrong of code it could not see before | the port's own tests and conformance, run on the build that ships |
+
 ## Library mode
 
 ```bash

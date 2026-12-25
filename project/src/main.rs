@@ -13,7 +13,7 @@
 //! It goes when upstream ships a project build for Stage 3.
 //!
 //!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
-//!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports]
+//!                   [--clang-flag ARG]... [--keep] [--no-lto] [--scalar-imports | --no-scalar-imports]
 //!                   [--compile-only]
 //!                   [--lib shared|static]... [--route ROUTE]... [--package-version V]
 //!                   [--crates DIR] [--make-pypi DIR] [--make-cargo DIR] [--make-prefix DIR] [--prefix-libdir REL]
@@ -61,11 +61,12 @@
 //! `--crates DIR` names (`route.rs`; project/README.md, "Calling Rust and Python"), linked
 //! into the program or library. `all` is every route. Without a route the build is unchanged.
 //!
-//! Built with the `scalar-imports` feature, a build at `--opt` 1 or more gives LLVM the
-//! standard library's scalar implementations (a primitive such as `wrapping-add-i64`, a
-//! wrapper of one) at each call site, so they inline into the program as they would into
-//! one module; the library object still provides every symbol. `--no-scalar-imports` calls
-//! them in the object instead, to measure the difference.
+//! `--scalar-imports` gives clang, in a build at `--opt` 1 or more, the standard library's scalar
+//! implementations (a primitive such as `wrapping-add-i64`, a wrapper of one) at each call
+//! site, so they inline into the program as they would into one module (`scalars.rs`). The
+//! library object still provides every symbol. It is off unless asked for; the
+//! `scalar-imports` feature turns it on, through the patched crate's own import, and
+//! `--no-scalar-imports` turns that off.
 //!
 //! At `--opt` 2 or more the program's modules are compiled to ThinLTO bitcode and linked by
 //! lld with LLVM's cross-module import and inline limits raised to 2000 (`LTO_COMPILE`,
@@ -83,6 +84,7 @@ mod describe;
 mod exports;
 mod route;
 mod work;
+mod scalars;
 
 use cinch_bootstrap::{
     bootstrap::{self, BootstrapContext},
@@ -116,7 +118,6 @@ struct Args {
     clang_flag: Vec<String>,
     keep: bool,
     lto: bool,
-    #[cfg_attr(not(feature = "scalar-imports"), allow(dead_code))]
     scalar_imports: bool,
     compile_only: bool,
     libs: Vec<Lib>,
@@ -138,7 +139,7 @@ enum Lib {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--compile-only] [--lib shared|static]... [--route rust|python|crates|pypi|exports|imports|all]... [--package-version V] [--crates DIR] [--make-pypi DIR] [--make-cargo DIR] [--make-prefix DIR] [--prefix-libdir REL] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--scalar-imports | --no-scalar-imports] [--compile-only] [--lib shared|static]... [--route rust|python|crates|pypi|exports|imports|all]... [--package-version V] [--crates DIR] [--make-pypi DIR] [--make-cargo DIR] [--make-prefix DIR] [--prefix-libdir REL] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -149,7 +150,7 @@ fn parse_args() -> Args {
     let mut clang_flag = vec![];
     let mut keep = false;
     let mut lto = true;
-    let mut scalar_imports = true;
+    let mut scalar_imports = cfg!(feature = "scalar-imports");
     let mut compile_only = false;
     let (mut libs, mut wheel, mut package_version) = (vec![], false, "0.0.0".to_owned());
     let (mut routes, mut crates) = (route::Routes::default(), None);
@@ -167,6 +168,7 @@ fn parse_args() -> Args {
             "--clang-flag" => clang_flag.push(value()),
             "--keep" => keep = true,
             "--no-lto" => lto = false,
+            "--scalar-imports" => scalar_imports = true,
             "--no-scalar-imports" => scalar_imports = false,
             "--compile-only" => compile_only = true,
             "--lib" => libs.push(match value().as_str() {
@@ -315,6 +317,12 @@ fn build(a: &Args) -> Result<(PathBuf, Work), String> {
     let base = Base::from_files(&target, &stage.join("base.cpk"), &object, &runtime, &out.join("base"), &clang)?;
     #[cfg(feature = "scalar-imports")]
     let base = if a.opt > 0 && a.scalar_imports { base.import_scalars(&clang)? } else { base };
+    let shared = bootstrap::resolve_shared_cache();
+    let scalar_flags = if cfg!(not(feature = "scalar-imports")) && a.opt > 0 && a.scalar_imports {
+        scalars::flags(&object, &base.manifest, &target, &shared.as_deref().unwrap_or(&out).join("scalars"), &clang)?
+    } else {
+        vec![]
+    };
     let base_names = base_modules(&stage.join("base.cpk"))?;
     let stdlib = stage.join("../../../packages/stdlib");
     // The route's Cinch modules: an import route's `route/held`, a library's `route/lent`.
@@ -333,7 +341,6 @@ fn build(a: &Args) -> Result<(PathBuf, Work), String> {
     let exported = if a.libs.is_empty() { vec![] } else { exports::exports(&files_sources)? };
     let modules = files.len();
     let graph = module_build::module_graph(files)?;
-    let shared = bootstrap::resolve_shared_cache();
     let cache = ObjectCache::new(shared.as_deref().unwrap_or(&out).join("shard-cache"), &clang)?;
     let stem = entry.file_stem().and_then(|s| s.to_str()).unwrap_or("main");
     let lto = (a.lto && a.opt >= 2).then(|| a.opt.min(3));
@@ -357,6 +364,7 @@ fn build(a: &Args) -> Result<(PathBuf, Work), String> {
                 .iter()
                 .flat_map(|_| LTO_COMPILE.iter().map(|f| f.to_string()))
                 .chain((!a.libs.is_empty()).then(|| "-fPIC".to_owned()))
+                .chain(scalar_flags)
                 .chain(a.clang_flag.iter().cloned())
                 .collect(),
             output_bin: None,
