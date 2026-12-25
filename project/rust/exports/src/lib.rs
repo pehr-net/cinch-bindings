@@ -12,7 +12,8 @@
 //! caller lends, a `RawPtr U8` named `out` and the integer `cap` after it, returns
 //! `Result<Vec<u8>, Error>`: the function lends the buffer, sized from the call's byte-string
 //! arguments and lent again at the size the export asks for when it was too small, and
-//! returns `Err(Error { code })` when the export returns a negative number. Every export whose
+//! returns `Err(Error { code })` when the export returns a negative number. An export whose result is
+//! `{ status: I64 | status <= 0 }` returns `Result<(), Error>`: `Ok(())` for 0. Every export whose
 //! arguments are byte strings and integers and whose result is one or the other is also called
 //! by name through the hidden `cases::call(name, args)`, so a fixed harness can run a library's
 //! cases from data (cinch-bindings' project/cases/check.rs). `leak_check()` runs the library's
@@ -107,6 +108,11 @@ fn leak_check(doc: &Value) -> Option<(Tokens, Tokens)> {
     Some((declaration, function))
 }
 
+/// Whether an export's result says only accepted (0) or refused (negative, the code negated).
+fn is_status(export: &Value) -> bool {
+    export.get("status").and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// The extern declaration and the safe (or unsafe) function for one export, or None when a
 /// parameter or the result has no C type the routes pass.
 fn bind(export: &Value, runtime: Option<&Runtime>) -> Option<(Tokens, Tokens, Option<Tokens>)> {
@@ -115,6 +121,7 @@ fn bind(export: &Value, runtime: Option<&Runtime>) -> Option<(Tokens, Tokens, Op
     let params = export.get("params")?.as_array()?;
     let args = export.get("args")?.as_array()?;
     let result_c = export.get("result")?.get("c")?.as_str()?;
+    let status = is_status(export);
     // A `Bytes` result crosses as the value's handle, a word; the function returns a copy.
     let (wire_result, result, finish) = if result_c == "bytes" {
         let Runtime { len, data, drop } = runtime?;
@@ -127,6 +134,9 @@ fn bind(export: &Value, runtime: Option<&Runtime>) -> Option<(Tokens, Tokens, Op
             }
         };
         (quote!(i64), quote!(::std::vec::Vec<u8>), finish)
+    } else if status {
+        let ty = rust_type(result_c)?;
+        (ty, quote!(::core::result::Result<(), Error>), quote!(if word == 0 { Ok(()) } else { Err(Error { code: -word }) }))
     } else {
         let ty = rust_type(result_c)?;
         (ty.clone(), ty, quote!(word))
@@ -241,6 +251,12 @@ fn bind(export: &Value, runtime: Option<&Runtime>) -> Option<(Tokens, Tokens, Op
                 Err(e) => Answer::Refused(e.code),
             }
         }),
+        (false, _) if status => Some(quote! {
+            match super::#name(#(#passed),*) {
+                Ok(()) => Answer::Accepted,
+                Err(e) => Answer::Refused(e.code),
+            }
+        }),
         (false, "bytes") => Some(quote!(Answer::Bytes(super::#name(#(#passed),*)))),
         (false, "ptr" | "void" | "f32" | "f64") => None,
         (false, _) => Some(quote!(Answer::Int(super::#name(#(#passed),*) as i128))),
@@ -271,10 +287,10 @@ pub fn library(_input: TokenStream) -> TokenStream {
     }
     let runtime = Runtime::read(&doc);
     let (mut declarations, mut functions, mut arms) = (vec![], vec![], vec![]);
-    let lends_out = doc.get("exports").and_then(Value::as_array).into_iter().flatten().any(|e| {
-        e.get("args").and_then(Value::as_array).into_iter().flatten().any(|a| text(a, "kind") == "out")
+    let refuses = doc.get("exports").and_then(Value::as_array).into_iter().flatten().any(|e| {
+        is_status(e) || e.get("args").and_then(Value::as_array).into_iter().flatten().any(|a| text(a, "kind") == "out")
     });
-    if lends_out {
+    if refuses {
         functions.push(quote! {
             /// An export refused its arguments: `code` is the number it returned, negated,
             /// which the library's documentation explains.
@@ -317,6 +333,7 @@ pub fn library(_input: TokenStream) -> TokenStream {
             pub enum Answer {
                 Bytes(::std::vec::Vec<u8>),
                 Int(i128),
+                Accepted,
                 Refused(i64),
             }
 

@@ -261,9 +261,11 @@ pointers and `#[repr(C)]` aggregates at the boundary; the routes pass these:
 | `I8` to `I64`, `U8` to `U64` | that type | `int` (or `bool`) in range, else OverflowError; a `float` is TypeError | exports `next_*`; `py next_i8(128)`, `py next_i64(1.5)` |
 | `Isize`, `Usize` | `i64`, `u64` | `int`, as `I64`, `U64` | exports `next_isize`, `next_usize` |
 | `F32`, `F64` | `f32`, `f64` | `int` or `float` | exports `half_*` |
-| `RawPtr U8` then an integer: one byte string | `impl AsRef<[u8]>`: `&str`, `String`, `&[u8]`, arrays | `bytes`, `bytearray`, `str` (UTF-8, strict), a path | exports `byte_sum`, `chars`; `py chars("\udcff")` |
+| `RawPtr U8` then an integer: one byte string | `impl AsRef<[u8]>`: `&str`, `String`, `&[u8]`, arrays | `bytes`, `bytearray` or another buffer; a `str` (UTF-8, strict) where the parameter is named `text` or `name`, or ends so, a `str` or a path where it is `path` or ends so, and otherwise TypeError | exports `byte_sum`, `chars`; project/python/test_cinch_library.py |
 | `() -> T` | no argument | no argument | exports `answer` |
 | result `Unit` | `()` | `None` | exports `nothing` |
+| last parameters `out: RawPtr U8`, `cap: I64`, result `I64`: bytes through a lent buffer (`route/lent`) | `Result<Vec<u8>, Error>` | `bytes`, or `CinchError` | the ports' `run.py exports` |
+| result `{ status: I64 \| status <= 0 }`: accepted, or refused with a code | `Result<(), Error>` | `None`, or `CinchError` | the ports' `run.py exports` |
 | several parameters | in order | in order, or by the Cinch parameter's name | exports `mix`; `py mix(a=1, ...)` |
 | a bare `RawPtr` | an `unsafe fn` taking `*mut c_void` | an address | *untested* |
 

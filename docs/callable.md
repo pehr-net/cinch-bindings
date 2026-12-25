@@ -119,8 +119,11 @@ result cannot take a bad signature for a good one.
 
 ### A text (*untested*)
 
-Text crosses as its UTF-8 bytes. A Python `str` or a Rust `&str` is passed as it is, and your
-module turns the bytes into a `String`, which checks them. From cinch-protobuf, the name of a
+Text crosses as its UTF-8 bytes. Name the parameter `text` or `name`, or end its name in
+`-text` or `-name`, and Python passes a `str` as it is. Under any other name a `str` is a TypeError,
+so that a file's name is never taken for its contents. A path to a file goes in a parameter named
+`path` or ending in `-path`. Rust passes a `&str` under any name. Your module turns the bytes into a
+`String`, which checks them. From cinch-protobuf, the name of a
 message's type, where 3 is the code for "no message of that name":
 
 ```cinch

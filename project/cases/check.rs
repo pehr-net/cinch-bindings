@@ -66,11 +66,14 @@ fn main() {
                 format!("bytes {} {sum}", out.len())
             }
             Ok(Answer::Int(n)) => format!("returns {n}"),
+            Ok(Answer::Accepted) => "accepted".to_owned(),
             Ok(Answer::Refused(code)) => format!("refused {code}"),
             Err(e) => fail(format!("{name}: {e}")),
         };
         let want = if let Some(code) = case.get("error") {
             format!("refused {code}")
+        } else if case.get("accepted").is_some() {
+            "accepted".to_owned()
         } else if let Some(n) = case.get("returns") {
             format!("returns {n}")
         } else {

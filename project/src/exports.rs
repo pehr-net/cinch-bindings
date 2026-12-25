@@ -5,7 +5,9 @@
 //! library. project/README.md, "Routes", gives the conventions; this module is where they live.
 //!
 //! The declaration is read as text, as `foreign export ccall "symbol" name: Type` on one line,
-//! and the parameter names from the first equation of `name` (`name p q =`). A type the
+//! and the parameter names from the first equation of `name` (`name p q =`), at the start of a
+//! line in the same file. The names decide which buffer the export writes (`out`), so an export
+//! with a `RawPtr U8` whose names cannot be read is an error, and the build stops. A type the
 //! routes cannot pass yet (an aggregate, an opaque handle) has no C type in the manifest, and a
 //! loader refuses that export, naming it.
 //!
@@ -40,6 +42,8 @@ pub struct Export {
     pub params: Vec<Slot>,
     pub args: Vec<Arg>,
     pub result: Slot,
+    /// The result says only accepted (0) or refused (negative, the code negated).
+    pub status: bool,
 }
 
 impl Export {
@@ -108,9 +112,20 @@ fn arrows(ty: &str) -> Vec<String> {
         .collect()
 }
 
-/// The names the first equation of `name` gives its parameters, if they are plain names.
-fn parameter_names(sources: &[String], name: &str) -> Vec<String> {
-    for line in sources.iter().flat_map(|s| s.lines()) {
+/// Whether a declaration's result is a status, written `{ status: I64 | status <= 0 }`: 0 for
+/// accepted, a negative number for a refusal. It crosses as its I64, and the name marks it.
+fn is_status(ty: &str) -> bool {
+    let result = ty.rsplit("->").next().unwrap_or("").trim();
+    let result = if result.starts_with('[') { result.find(']').map_or(result, |e| result[e + 1..].trim()) } else { result };
+    result
+        .strip_prefix('{')
+        .and_then(|r| r.split_once(':'))
+        .is_some_and(|(name, ty)| name.trim() == "status" && ty.split('|').next().unwrap_or("").trim() == "I64")
+}
+
+/// The names the first equation of `name` in `source` gives its parameters, if they are plain names.
+fn parameter_names(source: &str, name: &str) -> Vec<String> {
+    for line in source.lines().filter(|l| !l.starts_with(char::is_whitespace)) {
         let mut words = line.split_whitespace();
         if words.next() != Some(name) {
             continue;
@@ -126,10 +141,11 @@ fn parameter_names(sources: &[String], name: &str) -> Vec<String> {
     vec![]
 }
 
-/// Every `foreign export ccall` the sources declare, by symbol.
-pub fn exports(sources: &[String]) -> Vec<Export> {
+/// Every `foreign export ccall` the sources (one string a file) declare, by symbol, or why one
+/// cannot be bound safely.
+pub fn exports(sources: &[String]) -> Result<Vec<Export>, String> {
     let mut out: Vec<Export> = vec![];
-    for line in sources.iter().flat_map(|s| s.lines()) {
+    for (source, line) in sources.iter().flat_map(|s| s.lines().map(move |l| (s, l))) {
         let Some(rest) = line.trim_start().strip_prefix("foreign export ccall \"") else { continue };
         let Some((symbol, rest)) = rest.split_once('"') else { continue };
         let Some((cinch, ty)) = rest.split_once(':') else { continue };
@@ -142,7 +158,7 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
         // A Unit parameter is no C parameter (`answer: () -> I64` takes none). A `Bytes`
         // parameter is two, C's pointer and length, which the export copies in (Patch Series
         // 0062). `owner[i]` is the Cinch parameter C parameter `i` belongs to.
-        let names = parameter_names(sources, &cinch);
+        let names = parameter_names(source, &cinch);
         let mut params: Vec<Slot> = vec![];
         let mut owner: Vec<usize> = vec![];
         for (k, p) in parts.into_iter().filter(|p| c_type(p) != Some("void")).enumerate() {
@@ -161,13 +177,32 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
             // The length half of a `Bytes` parameter: its own name, never `cap`.
             if i > 0 && owner.get(i - 1) == Some(&k) { format!("{base}_len") } else { base }
         };
+        let is_byte_ptr = |p: &Slot| p.cinch.split_whitespace().eq(["RawPtr", "U8"]);
+        let written = owner.last().map_or(0, |k| k + 1);
+        if params.iter().any(is_byte_ptr) && names.len() != written {
+            return Err(format!(
+                "foreign export {cinch}: its parameters' names could not be read, and they say which buffer it writes; \
+                 begin a line of the same file with `{cinch}`, a plain name for each of its {written} parameters, and `=`"
+            ));
+        }
         let mut args = vec![];
         let mut i = 0;
         while i < params.len() {
-            let byte_ptr = params[i].cinch.split_whitespace().collect::<Vec<_>>() == ["RawPtr", "U8"];
+            let byte_ptr = is_byte_ptr(&params[i]);
             let int_next = params.get(i + 1).and_then(|p| p.c).is_some_and(|c| c.starts_with('i') || c.starts_with('u'));
             let out_cap = name_of(i) == "out" && name_of(i + 1) == "cap";
+            // A length is 64 bits wide, since a caller's buffer may be longer than fewer hold.
+            if byte_ptr && int_next && !matches!(params[i + 1].c, Some("i64" | "u64")) {
+                return Err(format!(
+                    "foreign export {cinch}: the length after `{}` is {}, and must be I64, U64, Isize or Usize",
+                    name_of(i),
+                    params[i + 1].cinch
+                ));
+            }
             if byte_ptr && int_next && out_cap {
+                if c_type(&result) != Some("i64") {
+                    return Err(format!("foreign export {cinch}: it writes `out`, so its result must be I64, not {result}"));
+                }
                 args.push(Arg { name: name_of(i), kind: "out", params: vec![i, i + 1] });
                 i += 2;
             } else if byte_ptr && int_next {
@@ -181,6 +216,7 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
         out.push(Export {
             symbol: symbol.to_owned(),
             cinch,
+            status: is_status(&ty),
             declared: ty,
             params,
             args,
@@ -188,7 +224,7 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
         });
     }
     out.sort_by(|a, b| a.symbol.cmp(&b.symbol));
-    out
+    Ok(out)
 }
 
 /// Whether any export returns `Bytes`, so the library must keep the runtime entry points that
@@ -244,6 +280,7 @@ pub fn manifest(stem: &str, files: &[(&str, String)], exports: &[Export]) -> Jso
                     ),
                 ),
                 ("result", slot(&e.result)),
+                ("status", Json::Bool(e.status)),
             ])
         })
         .collect();
@@ -261,4 +298,53 @@ pub fn manifest(stem: &str, files: &[(&str, String)], exports: &[Export]) -> Jso
         map.insert("runtime".to_owned(), json::obj(runtime));
     }
     doc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(files: &[&str]) -> Result<Vec<Export>, String> {
+        exports(&files.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    const SIGNATURE: &str = "RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64";
+
+    fn module(equation: &str, signature: &str) -> String {
+        format!("f: {signature}\n{equation}\n\nforeign export ccall \"x_f\" f: {signature}\n")
+    }
+
+    #[test]
+    fn a_buffer_to_write_is_told_from_one_to_read() {
+        let e = read(&[&module("f data len out cap = 0", SIGNATURE)]).unwrap();
+        assert_eq!(e[0].args.iter().map(|a| (a.name.as_str(), a.kind)).collect::<Vec<_>>(), [("data", "bytes"), ("out", "out")]);
+    }
+
+    #[test]
+    fn names_come_from_the_exporting_file_alone() {
+        let e = read(&["f a b c d = 0\n", &module("f data len out cap = 0", SIGNATURE)]).unwrap();
+        assert_eq!(e[0].args[1].kind, "out");
+    }
+
+    #[test]
+    fn names_that_cannot_be_read_stop_the_build() {
+        for equation in ["f (Pair a b) len out cap = 0", "f data len =\n  g", "  f data len out cap = 0", ""] {
+            assert!(read(&[&module(equation, SIGNATURE)]).is_err(), "{equation}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_length_or_another_answer_stops_the_build() {
+        assert!(read(&[&module("f data len = 0", "RawPtr U8 -> U32 -> I64")]).is_err());
+        assert!(read(&[&module("f out cap = 0", "RawPtr U8 -> I64 -> [IO] I32")]).is_err());
+        assert!(read(&[&module("f data len = 0", "RawPtr U8 -> U64 -> I64")]).is_ok());
+    }
+
+    #[test]
+    fn a_status_is_an_i64() {
+        let of = |ty: &str| read(&[&module("f data len = 0", &format!("RawPtr U8 -> I64 -> {ty}"))]).unwrap()[0].status;
+        assert!(of("{ status: I64 | status <= 0 }"));
+        assert!(!of("{ status: I32 | status <= 0 }"));
+        assert!(!of("{ n: I64 | n <= 0 }"));
+    }
 }
