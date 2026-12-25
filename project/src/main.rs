@@ -83,8 +83,9 @@ use cinch_bootstrap::{
     shard_ir::ObjectCache,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, hash_map::DefaultHasher},
     env, fs,
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     process::{self, Command},
     sync::Arc,
@@ -359,7 +360,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         exe
     } else {
         let base = Pic { object: &object, sha: &object_sha, target: &target };
-        link_library(a, &out, &root, &runtime, &base, lto, stem, &exports::exports(&files_sources)?, &route_links)?
+        link_library(a, &out, shared.as_deref().unwrap_or(&out), &root, &runtime, &base, lto, stem, &exports::exports(&files_sources)?, &route_links)?
     };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",
@@ -427,10 +428,15 @@ const STUB_PREFIX: &str = " prefix <{ i64, i64 }> <{ i64 ";
 const STUB_PREFIX_CLEARED: &str = " prefix <{ i64, i64 }> <{ i64 0, i64 0 }>";
 
 /// `pic.object`, or the copy without stub prefix addresses, compiled from the `library.ll`
-/// beside it into `cache` and kept there, keyed by the object's hash, for every later build.
+/// beside it into `cache` and kept there for every later build: keyed by the object's hash, the
+/// target and clang's version, so builds that share a cache share the copy. Two builds that
+/// make it at once each write files of their own, and the last rename stands.
 fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
     let ll = pic.object.with_file_name("library.ll");
-    let object = cache.join(format!("library-pic-{}.o", &pic.sha[..16.min(pic.sha.len())]));
+    let version = Command::new(clang).arg("--version").output().map_err(|e| format!("{clang} --version: {e}"))?.stdout;
+    let mut hasher = DefaultHasher::new();
+    (version, pic.target).hash(&mut hasher);
+    let object = cache.join(format!("library-pic-{}-{:016x}.o", &pic.sha[..16.min(pic.sha.len())], hasher.finish()));
     if object.is_file() {
         return Ok(object);
     }
@@ -449,10 +455,10 @@ fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
     }
     cleared.push_str(rest);
     fs::create_dir_all(cache).map_err(|e| format!("create {}: {e}", cache.display()))?;
-    let source = cache.join("library-pic.ll");
+    let source = cache.join(format!("library-pic-{}.ll", process::id()));
     fs::write(&source, cleared).map_err(|e| format!("write {}: {e}", source.display()))?;
     let started = Instant::now();
-    let partial = object.with_extension("partial");
+    let partial = object.with_extension(format!("partial-{}", process::id()));
     let s = |p: &Path| p.to_string_lossy().into_owned();
     // As the seed assembles the library object (`-O2`, a section per unit), position-independent.
     run(
@@ -476,7 +482,7 @@ fn pic_object(pic: &Pic, cache: &Path, clang: &str) -> Result<PathBuf, String> {
 /// object, its symbols made local with the rest; its native libraries go to a shared
 /// library's link, and a static library's caller links them.
 #[allow(clippy::too_many_arguments)]
-fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
+fn link_library(a: &Args, out: &Path, cache: &Path, root: &Path, runtime: &Path, base: &Pic, lto: Option<usize>, stem: &str, exports: &[exports::Export], route: &[String]) -> Result<PathBuf, String> {
     if exports.is_empty() {
         return Err("--lib: the entry and its modules declare no `foreign export ccall`".into());
     }
@@ -508,7 +514,7 @@ fn link_library(a: &Args, out: &Path, root: &Path, runtime: &Path, base: &Pic, l
         )?;
         objects.push(s(&init_o));
     }
-    objects.push(s(&pic_object(base, &out.join("base"), &clang)?));
+    objects.push(s(&pic_object(base, &cache.join("library-pic"), &clang)?));
     objects.extend(route.first().cloned());
     let name = format!("lib{}", stem.replace('-', "_"));
     let started = Instant::now();
