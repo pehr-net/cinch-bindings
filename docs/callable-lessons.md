@@ -39,8 +39,7 @@ to find six. That is why the check exists.
 
 ## In our tools
 
-All but the last were seen in cinch-compression's runs; the last was found by reading. The fix for
-the crate that cargo took for an old one has not run yet.
+All but the last were seen in cinch-compression's runs; the last was found by reading.
 
 | What was seen | Why | What changed |
 | --- | --- | --- |
