@@ -238,8 +238,8 @@ cinch-project --stage STAGE --root . --out OUT --opt 2 \
 ```
 
 STAGE is a built Stage 3. Build `cinch-project` from the same checkout of this repository as the
-rest: an older one does not find the newer `route/` modules. Give the first build 4 GB of memory,
-since it also compiles the standard library for use in a shared library; one died at 3 GB.
+rest: an older one does not find the newer `route/` modules. Give the first build 4 GB of memory:
+one stopped at 3 GB, probably because it also compiles the standard library for a shared library.
 
 The first time, build with `--route python` alone and run the cases against that wheel: it is the
 shorter way to a first mistake. Then test the packages, not the build tree, as a user would meet
