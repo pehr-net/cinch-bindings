@@ -178,7 +178,8 @@ library that must build there uses the forms above.
   and check it before allocating, not after.
 - b. Say what happens without a limit. cinch-compression reads a negative one as "none".
 - c. An export runs on the caller's stack, so recursion as deep as the input says can end the
-  caller's program. Bound the depth, and refuse past it with a code.
+  caller's program. Bound the depth, and refuse past it with a code. A loop over the input's bytes can
+  keep a stack frame a step too: test with many megabytes on a 2 MiB stack.
 - d. A Cinch fault stops the whole process, not the call. Whatever the bytes, a function given
   untrusted input should end in an answer or a code.
 

@@ -59,8 +59,9 @@ with `main`:
 - `process/args` is empty: there is no argv.
 - There is no guarded program thread. A Cinch `main` runs on a thread with a large reserved
   stack, where overflowing it is exit 73; an export runs on the caller's stack, where deep
-  recursion overflows it as a C function's would. cinch-arrow's reader recurses only as
-  deep as a type's nesting (64 at most).
+  recursion overflows it as a C function's would. A loop can be such recursion: a last call
+  is a jump only when nothing is left to release after it, and a buffer, a builder or a `Nat`
+  counter often is. Test an export with an input of many megabytes on a 2 MiB stack.
 - Each calling thread gets its own heap on its first allocation, so exports may be called
   from several threads at once; what a call allocates is freed as in a program (200 calls
   of `cmp_cinch_arrow_sum` from Python: resident memory unchanged; four threads at once:
