@@ -2,11 +2,14 @@
 """The Python loader's rules for the memory it lends and reads, tested over the C library in
 place of a Cinch one: python3 project/python/test_cinch_library.py."""
 
+import array
 import ctypes
 import importlib.util
 import json
+import mmap
 import pathlib
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -20,6 +23,11 @@ def bytes_export(name, symbol, parameter):
             'result': {'cinch': 'I64', 'c': 'i64'}}
 
 
+# memmem over two arguments: 0 when the second is not in the first.
+TWO = {**bytes_export('two', 'memmem', 'data'), 'params': bytes_export('', '', '')['params'] * 2,
+       'args': [{'name': 'data', 'kind': 'bytes', 'params': [0, 1]}, {'name': 'part', 'kind': 'bytes', 'params': [2, 3]}]}
+
+
 def load(where):
     """The loader as a wheel holds it: beside its manifest and a library, here one that names libc."""
     shutil.copy(HERE / 'cinch_library.py', where / '__init__.py')
@@ -29,7 +37,7 @@ def load(where):
     (where / 'exports.json').write_text(json.dumps({'shared': 'lib.so', 'exports': [
         bytes_export('length', 'strnlen', 'data'), bytes_export('path_length', 'strnlen', 'path'),
         bytes_export('text_length', 'strnlen', 'some_text'),
-        bytes_export('name_length', 'strnlen', 'type_name')]}))
+        bytes_export('name_length', 'strnlen', 'type_name'), TWO]}))
     spec = importlib.util.spec_from_file_location('loaded', where / '__init__.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -47,6 +55,7 @@ class Loader(unittest.TestCase):
         cls.dir = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.dir.cleanup)
         cls.lib = load(pathlib.Path(cls.dir.name))
+        cls.lib._COPY_UNDER = 0   # short inputs take the long ones' way too
 
     def test_bytes_like(self):
         for given in (b'abc', bytearray(b'abc'), memoryview(b'abc'), memoryview(b'a-b-c-')[::2]):
@@ -69,10 +78,77 @@ class Loader(unittest.TestCase):
         with self.assertRaises(TypeError):
             self.lib.text_length(pathlib.Path('a'))
 
+    def lend(self, value):
+        """What the loader would pass: the bytes at the address and length it gives, whether they are
+        `value`'s own, and what it holds."""
+        held = []
+        where, n = self.lib._lend('f', 'data', value, held)
+        if isinstance(where, bytes):
+            return where[:n], where is value, held
+        return ctypes.string_at(where, n) if n else b'', True, held
+
     def test_a_subclass_does_not_choose_its_length(self):
-        lent = self.lib._as_bytes('f', 'data', Lying(b'abc'))
-        self.assertIs(type(lent), bytes)
-        self.assertEqual(len(lent), 3)
+        self.assertEqual(self.lend(Lying(b'abc'))[0], b'abc')
+        self.assertEqual(self.lib.length(Lying(b'abc')), 3)
+
+    def test_one_run_of_bytes_is_lent_as_it_is(self):
+        with tempfile.TemporaryFile() as f:
+            f.write(b'mapped')
+            f.flush()
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+                contents, own, held = self.lend(mapped)
+                self.assertEqual((contents, own), (b'mapped', True))
+                self.lib._give_back(held)
+                self.assertEqual(self.lib.length(mapped), 6)
+            # The mapping closed, so the call gave its hold back.
+        for given in (b'abc', bytearray(b'abc'), memoryview(b'abc'), memoryview(b'xabcx')[1:4], array.array('H', [1, 2]),
+                      memoryview(array.array('i', range(6))).cast('B').cast('i', (2, 3)), b'', bytearray(), memoryview(b'')):
+            contents, own, held = self.lend(given)
+            self.assertEqual((contents, own), (memoryview(given).tobytes(), True))
+            self.lib._give_back(held)
+
+    def test_bytes_in_steps_are_copied_in_order(self):
+        for given in (memoryview(b'a-b-c-')[::2], memoryview(b'cba')[::-1]):
+            self.assertEqual(self.lend(given)[:2], (b'abc', False))
+
+    def test_a_bytearray_is_held_for_the_call_only(self):
+        kept = bytearray(b'abc')
+        held = self.lend(kept)[2]
+        with self.assertRaises(BufferError):
+            kept.append(0)
+        self.lib._give_back(held)
+        kept.append(0)
+        before = sys.getrefcount(kept)
+        for _ in range(100):
+            self.lib.length(kept)
+        self.assertEqual(sys.getrefcount(kept), before)
+        kept.append(0)
+
+    def test_a_refused_call_gives_its_buffers_back(self):
+        kept = bytearray(b'abc')
+        with self.assertRaises(TypeError):
+            self.lib.two(kept, 5)
+        kept.append(0)
+        self.assertEqual(self.lib.two(kept, b'abd'), 0)
+        self.assertNotEqual(self.lib.two(kept, bytearray(b'bc')), 0)
+
+    def test_a_short_buffer_is_copied(self):
+        self.lib._COPY_UNDER = 4
+        try:
+            self.assertEqual(self.lend(bytearray(b'abc'))[:2], (b'abc', False))
+            contents, own, held = self.lend(bytearray(b'abcd'))
+            self.assertEqual((contents, own), (b'abcd', True))
+            self.lib._give_back(held)
+        finally:
+            self.lib._COPY_UNDER = 0
+
+    def test_without_the_buffer_calls_it_copies(self):
+        calls, self.lib._BUFFER = self.lib._BUFFER, None
+        try:
+            self.assertEqual(self.lend(bytearray(b'abc'))[:2], (b'abc', False))
+            self.assertEqual(self.lib.length(bytearray(b'abc')), 3)
+        finally:
+            self.lib._BUFFER = calls
 
     def reader(self, length, data):
         i64 = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64)
