@@ -10,9 +10,11 @@ a list. Each case is
                 file in CASES; {"hex": "00ff"}, those bytes; or an integer, true or false
 
 and one answer: `output_len` and `output_sha256` for an export that gives bytes, `returns` for
-one that gives a number (true and false are 1 and 0), or `error`, the code it is refused with.
+one that gives a number (true and false are 1 and 0), `"accepted": true` for one that only accepts
+or refuses, or `error`, the code it is refused with.
 
-Prints one line per case, `NAME bytes LENGTH SHA256`, `NAME returns N` or `NAME refused CODE`;
+Prints one line per case, `NAME bytes LENGTH SHA256`, `NAME returns N`,
+`NAME accepted` or `NAME refused CODE`;
 project/cases/check.rs prints the same lines from Rust, and the kit compares the two.
 
 Exit status: 0 every case gave its answer; 1 one did not.
@@ -38,10 +40,11 @@ def main():
         try:
             out = getattr(module, case['export'])(*(given(cases, a) for a in case['args']))
             got = (f'bytes {len(out)} {hashlib.sha256(out).hexdigest()}' if isinstance(out, bytes)
-                   else f'returns {int(out)}')
+                   else 'accepted' if out is None else f'returns {int(out)}')
         except module.CinchError as e:
             got = f'refused {e.code}'
         want = (f"refused {case['error']}" if 'error' in case
+                else 'accepted' if case.get('accepted')
                 else f"returns {int(case['returns'])}" if 'returns' in case
                 else f"bytes {case['output_len']} {case['output_sha256']}")
         print(f"{case['name']} {got}")

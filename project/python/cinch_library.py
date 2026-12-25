@@ -17,7 +17,8 @@ as `bytes`: the call copies the contents out and releases the library's value be
 returns. An export ending in a buffer the caller lends, a `RawPtr U8` named `out` and the
 integer `cap` after it, returns `bytes` too: the loader lends the buffer, sized from the
 call's byte-string arguments and lent again at the size the export asks for when it was too
-small, and raises CinchError with the export's code when it returns a negative number. Under
+small, and raises CinchError with the export's code when it returns a negative number. An export whose
+result is `{ status: I64 | status <= 0 }` returns None for 0 and raises the same way. Under
 `CINCH_LEAK_CHECK=1` the library's leak check runs when the interpreter exits
 and writes its `cinch-leak:` line to stderr. docs/route-types.md in
 cinch-arrow lists every type. The memory a call lends is read during the call
@@ -134,6 +135,10 @@ def _bind(library, export, read_bytes):
                 words[at[0]] = value
         if out is None:
             result = entry(*words)
+            if export.get('status'):   # 0 is accepted, a negative number the refusal's code
+                if result:
+                    raise CinchError(export['name'], -result)
+                return None
             return read_bytes(result) if returns_bytes else result
         # The export says how much room its result needs when the buffer is too small.
         cap = 4 * lent + 256

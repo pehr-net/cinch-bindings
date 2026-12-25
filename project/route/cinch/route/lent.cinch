@@ -14,6 +14,10 @@
 -- of an imported function that has an effect with each `RawPtr` argument typed i64, which clang
 -- refuses ("defined with type 'ptr' but expected 'i64'"). A call of a pure one is right.
 
+-- An export with no answer but accepted or refused has the result `{ status: I64 | status <= 0 }`
+-- and no `out` or `cap`: 0 accepts, and `refused code` refuses. The definition's signature and the
+-- `foreign export` line both spell it so.
+
 import data/bytes as bytes
 import data/bytes-builder as bytes-builder
 import data/bytes-builder (BytesBuilder)
@@ -21,7 +25,7 @@ import data/core as core
 import data/machine as machine
 import data/nat as nat
 
-export lent-null, lent-bytes, lent-at, lent-out
+export lent-null, lent-bytes, lent-at, lent-out, refused
 
 prim lent-u8: RawPtr U8 -> I64 -> U8
   unsafe llvm {
@@ -86,3 +90,10 @@ lent-out b out cap = do
     else do
       store-from b out (nat/from-i64 n) 0
       n
+
+-- | The status that refuses with `code`, a positive number. A code that is not positive still
+-- refuses, as 9223372036854775807: a fault in the export's codes never accepts.
+refused: I64 -> { status: I64 | status < 0 }
+refused code =
+  let status = wrapping-sub-i64 0 code in
+  if status < 0 && 0 < code then status else (-9223372036854775807)

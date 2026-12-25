@@ -58,6 +58,13 @@ class Lint(unittest.TestCase):
     def test_a_library_that_is_right(self):
         self.assertEqual(self.found(), [])
 
+    def test_accepted_or_refused(self):
+        module = MODULE.replace('RawPtr U8 -> I64 -> Bool', 'RawPtr U8 -> I64 -> { status: I64 | status <= 0 }')
+        self.assertEqual(self.found(module=module, cases=[*GOOD[:2],
+                         {'name': 'yes', 'export': 'is_packed', 'args': [{'hex': ''}], 'accepted': True},
+                         {'name': 'no', 'export': 'is_packed', 'args': [{'hex': ''}], 'error': 1}]), [])
+        self.one('answer', 'accepted', module=module)
+
     def test_symbol(self):
         self.one('symbol', 'codec.cinch:12: ', module=MODULE.replace('cdc_unpack', 'cinch_unpack'))
         self.assertEqual(self.found(module=MODULE.replace('cdc_unpack', 'cinch_export_unpack')), [])

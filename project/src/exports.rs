@@ -40,6 +40,8 @@ pub struct Export {
     pub params: Vec<Slot>,
     pub args: Vec<Arg>,
     pub result: Slot,
+    /// The result says only accepted (0) or refused (negative, the code negated).
+    pub status: bool,
 }
 
 impl Export {
@@ -106,6 +108,14 @@ fn arrows(ty: &str) -> Vec<String> {
         })
         .map(|p| if p.is_empty() { "()".to_owned() } else { p })
         .collect()
+}
+
+/// Whether a declaration's result is a status, written `{ status: I64 | status <= 0 }`: 0 for
+/// accepted, a negative number for a refusal. It crosses as its I64, and the name marks it.
+fn is_status(ty: &str) -> bool {
+    let result = ty.rsplit("->").next().unwrap_or("").trim();
+    let result = if result.starts_with('[') { result.find(']').map_or(result, |e| result[e + 1..].trim()) } else { result };
+    result.strip_prefix('{').and_then(|r| r.split_once(':')).is_some_and(|(name, _)| name.trim() == "status")
 }
 
 /// The names the first equation of `name` gives its parameters, if they are plain names.
@@ -181,6 +191,7 @@ pub fn exports(sources: &[String]) -> Vec<Export> {
         out.push(Export {
             symbol: symbol.to_owned(),
             cinch,
+            status: is_status(&ty),
             declared: ty,
             params,
             args,
@@ -244,6 +255,7 @@ pub fn manifest(stem: &str, files: &[(&str, String)], exports: &[Export]) -> Jso
                     ),
                 ),
                 ("result", slot(&e.result)),
+                ("status", Json::Bool(e.status)),
             ])
         })
         .collect();
