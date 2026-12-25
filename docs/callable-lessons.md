@@ -37,13 +37,16 @@ to find six. That is why the check exists.
 | `notice` | the manifest did not mention bzip2's licence, though part of the library follows its source | `license` and `notices` had only the library's own | add it to both: `Apache-2.0 AND bzip2-1.0.6`, and its text | cinch-compression, by reading |
 | none | a NOTICE saying "from the format's description" of code that follows two libraries | nobody compared it with the modules | read it against the comment at the top of each module | cinch-compression, by reading |
 
-## In our tools, and closed
+## In our tools
+
+The first two were seen in cinch-compression's runs and are fixed. The third was too, and its fix
+has not run yet. The fourth was found by reading.
 
 | What was seen | Why | What changed |
 | --- | --- | --- |
 | "missing source module or checked interface: route/lent" | `cinch-project` offered `route/` only to programs that call Rust or Python | a library's build finds it too |
 | the crate does not link: "undefined symbol: cinch_compression_leak_check" | the library was cut to what its exports reach, and only Rust calls that function | `publish.py` keeps every function the loaders call |
-| a program built against the new crate did not know a name the new crate has (E0599) | `cargo package` gives every file one fixed date, so cargo took the new crate for the one it had built. It could as well have passed a broken crate | the maintainers' runner dates the unpacked files afresh. Do the same if you build against them twice in one target directory |
-| a package without the licences of the Cinch libraries compiled in | nothing gathered them | `CINCH_PACKAGE_CREDITS` ([callable.md](callable.md), step 7) |
+| a program built against the new crate did not know a name the new crate has (E0599) | `cargo package` gives every file one fixed date, so cargo took the new macro crate for the one it had built. By reasoning, it could also have passed a broken crate | the maintainers' runner dates the unpacked files afresh. Do the same if you build against them twice in one target directory |
+| packages would lack the licences of the Cinch libraries compiled in | nothing gathered them | `CINCH_PACKAGE_CREDITS` ([callable.md](callable.md), step 7) |
 
-Three more are open, and are in [gaps.md](gaps.md) as g11 to g13.
+Two more are open, and are in [gaps.md](gaps.md) as g11 and g12.

@@ -163,12 +163,3 @@ call anywhere in the entry makes the same functions compile (cinch-slh-dsa at e7
   success is an empty byte string.
 - **Smallest change, under way (2026-12-24):** a form of its own for such an export, giving
   `None` in Python and `Ok(())` in Rust.
-
-## g13. A route case cannot give a file's path
-
-- **Needed:** `sum` in cinch-arrow, which maps the file whose path it is given.
-- **What happens:** a case's argument is a file's bytes, bytes in hex or a number. The path of a
-  case's own file differs from one machine to the next, so it cannot be written down.
-- **Workaround in use:** the cases only refuse; a bench checks the sum.
-- **Smallest change:** an argument `{"path": NAME}`, the full path of that file in the case
-  directory, as bytes, in project/cases/check.py and check.rs.

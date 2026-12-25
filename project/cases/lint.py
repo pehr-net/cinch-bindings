@@ -29,7 +29,7 @@ A warning, printed as `warning: RULE ...`, may be meant:
     notice     a licence or notice file the packages would leave out
 
 A function no case can call is named with its reason in cases.json, beside `cases`:
-`"uncovered": {"sum": "takes a path, which a case cannot give"}`.
+`"uncovered": {"random_bytes": "its answer differs from call to call"}`.
 
 What it cannot see: anything a type checker finds. A clean run says that none of these mistakes
 is there, not that the library builds.

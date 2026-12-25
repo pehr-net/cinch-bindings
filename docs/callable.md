@@ -13,9 +13,9 @@ ordinary functions of them. [project/README.md](../project/README.md) is the ref
 of that. This page is the order to do things in, with an example of each kind of function, and
 [callable-lessons.md](callable-lessons.md) lists what went wrong for others.
 
-The examples are taken from libraries made callable this way, shortened where `...` says so. On
-2026-12-24 none had yet passed its cases from both languages, so read them as the form to
-follow, not as proof that it holds.
+The examples are taken from libraries made callable this way, shortened where `...` says so. The
+forms marked *untested* have not yet passed their cases from both languages: so far that is
+every form that takes or gives a byte string on plain Cinch.
 
 ## 1. Choose the functions
 
@@ -57,7 +57,7 @@ foreign export ccall "cc_gzip_decompress" gzip-decompress: RawPtr U8 -> I64 -> I
 The module `route/lent`, which `cinch-project` supplies, is the only unsafe code involved:
 `lent-bytes` copies a caller's bytes in, and `lent-out` writes the answer.
 
-### Bytes in, a number out
+### Bytes in, a number out (*untested*)
 
 From cinch-arrow, whether bytes from elsewhere are a sound Arrow file:
 
@@ -74,7 +74,7 @@ Python calls `cinch_arrow.check(data)` and Rust `cinch_arrow::check(&data)`; eac
 integer. Use this where the number is the answer. Where it means "refused", use the next form or
 the one after, so that a caller who forgets to look still finds out.
 
-### Bytes in, bytes out, under a limit
+### Bytes in, bytes out, under a limit (*untested*)
 
 From cinch-compression:
 
@@ -101,7 +101,7 @@ The function returns one number, `n`, and the loaders do the rest:
 and 256 bytes, so an answer longer than that costs a second run of the whole function
 ([gaps.md](gaps.md), g11).
 
-### Accept or refuse
+### Accept or refuse (*untested*)
 
 From cinch-protobuf, whether bytes are a message of a given type:
 
@@ -117,21 +117,21 @@ a negative number is a refusal, to be raised or returned as `Err`. Success is an
 string. Give a signature check this form and not a number to test: then a caller who ignores the
 result cannot take a bad signature for a good one.
 
-### A text
+### A text (*untested*)
 
 Text crosses as its UTF-8 bytes. A Python `str` or a Rust `&str` is passed as it is, and your
-module turns the bytes into a `String`, which checks them. From cinch-arrow, a file's path:
+module turns the bytes into a `String`, which checks them. From cinch-protobuf, the name of a
+message's type, where 3 is the code for "no message of that name":
 
 ```cinch
-sum: RawPtr U8 -> I64 -> [IO] I64
-sum path len = case string/from-bytes (lent-bytes path len) of
-  None -> failed
-  Some name -> sum-file name
+case string/from-bytes name of
+  None -> Refused 3
+  Some full -> read-as pool (pool-message-named pool full) b
 ```
 
 For a text answer, give `string/to-bytes` of it and say in the documentation that it is UTF-8.
 
-### Several inputs
+### Several inputs (*untested*)
 
 Each byte string is its own pointer and length, in the order the caller gives them. From
 cinch-compression, Zstandard with a dictionary:
@@ -145,8 +145,7 @@ Python sees `zstd_decompress_with_dictionary(input, dictionary, max_out)`.
 
 ### Shorter forms that need compiler patches
 
-With patches 0062, 0063 and 0064 of the
-[Cinch Patch Series](https://github.com/pehr-net/cinch-patch-series), an
+With patches 0062, 0063 and 0064 of the Cinch Patch Series, our changes to the compiler, an
 export may take and return `Bytes` and `Bool` directly.
 [examples/hexlify](../examples/hexlify/) is then the whole library:
 
@@ -202,7 +201,7 @@ of the three shown. [project/cases/check.py](../project/cases/check.py) says the
   exactly at the limit and one byte past it, and one answer over four times its input's length,
   which is what makes the loaders call twice.
 - c. If no case can call a function, say so beside `cases`:
-  `"uncovered": {"sum": "takes a path, which a case cannot give"}`.
+  `"uncovered": {"random_bytes": "its answer differs from call to call"}`.
 
 ## 6. Look for the known mistakes
 
