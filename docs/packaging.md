@@ -74,12 +74,14 @@ What is missing or wrong:
   are the open question.
 - f4. **The wheel's glibc floor comes from its link, not from Cinch.** cinch-compression's
   library, linked on Ubuntu 26.04 (glibc 2.43), needs glibc 2.39 for two symbols, `pidfd_spawnp`
-  and `pidfd_getpid`. Both come with Rust's standard library, which uses them to start processes,
-  and both are weak: the library loads without them. The next needs are 2.34 (`pthread_key_create`
-  and its siblings) and 2.33 (`stat64`, `fstat64`), which are older functions given new versions
-  there. So a link against an older glibc's files should lower the floor, with the Cinch compile
-  unchanged. The crate has no such floor of its own: its archive names no glibc versions and is
-  linked on the user's machine. From reading the symbols; neither has been run on an older system.
+  and `pidfd_getpid`. Both come with Rust's standard library, which uses them to start processes
+  and can do without them: the symbols are weak. The library cannot: its version record names
+  `GLIBC_2.39` as a plain requirement (`readelf -V`, flags none), so an older loader should refuse
+  the whole file. The next needs are 2.34 (`pthread_key_create` and its siblings) and 2.33
+  (`stat64`, `fstat64`), which are older functions given new versions there. So a link against an
+  older glibc's files should lower the floor, with the Cinch compile unchanged. The crate names no
+  glibc version: its archive is linked on the user's machine. All of this is from reading the
+  library; nothing has been run on an older system.
 - f5. **Our own TOML writer.** `toml_lines` exists because tomli-w was not on the build
   hosts. Ubuntu 26.04 carries `python3-tomli-w` (1.2.0). Proposed: add it to
   infra/conf.py's packages and drop `toml_lines`. Not urgent, but it is exactly the own
@@ -236,7 +238,7 @@ Nothing here is registered or published. m1 to m4 are in the order to do them.
   the same run is the clean-machine test nobody has made.
 - **Why:** it is the image Python's own wheel builder, cibuildwheel, uses by default, and
   AlmaLinux 8 has security support until May 2029. The 2.39 floor exists only because our build
-  host is new (f4).
+  host is new (f4). **Not tested yet:** whether the link works, and whether both packages pass there.
 - **What it costs users:** nothing for anyone with glibc 2.28 or later. Staying at 2.39 would
   refuse the wheel on Ubuntu 22.04, Debian 12, RHEL 8 and 9 and Amazon Linux 2023, and pip would
   say only that no matching distribution was found.
