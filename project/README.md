@@ -17,14 +17,22 @@ line, and reuses only the shared cache, so its entry, and the bridge of an impor
   the wheel. A reader sees a whole file, and the last build to finish has the name.
 - **`--run` runs the copy this build made**, from a directory under `OUT/.work`, not `OUT/<stem>`.
 - **`OUT/pass` is the last build's that worked in OUT itself.** `--keep` and `--compile-only` are
-  asked for what is there, so they wait for that place, and say so. **A step that reads `OUT/pass`
-  after a build passes `--keep`, or has OUT to itself.**
+  asked for what is there, so they wait for that place, and say so. That promises only that this
+  build worked in OUT itself: its lock ends with the driver, and the next build there replaces
+  `pass`. **A step that reads `OUT/pass` after a build passes `--keep`, and lets nobody else build
+  in OUT until it has read.**
 - **A step that starts `OUT/<stem>` itself**, or loads the library, after the driver has ended
   needs an OUT of its own if another run may build the same name meanwhile.
 - **What stays behind:** a build removes its directory when it or its program ends, also after a
-  failure. A killed one leaves it, and the next build into OUT removes it; a directory in use
-  is locked and never taken. The empty lock files in
+  failure. A killed one leaves it, and the next build into OUT removes it, or says that it
+  could not and goes on; a directory in use is locked and never taken. The empty lock files in
   `OUT/.work` stay.
+- **Not protected: a build killed in OUT itself.** A compiler it had started may go on writing to
+  `OUT/pass` while the next build works there. A queue that ends a whole job ends that compiler
+  too, so this is about a driver killed by itself.
+- **Not protected: `--make-pypi`, `--make-cargo` and `--make-prefix`.** They write straight into
+  the directory they are given, with no lock and no rename, so two builds given the same one still
+  meet. Give each its own.
 
 ## Scalar imports
 
