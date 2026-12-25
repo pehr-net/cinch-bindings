@@ -10,6 +10,10 @@
 -- calls again. An export returns a negative `n` for its own errors. The loader and the macro
 -- recognise the `out` and `cap` pair by those names and hide it.
 --
+-- A null pointer never gets this far: an export's `RawPtr` is never null, and Cinch's runtime ends the
+-- process at the boundary ("a foreign boundary contract was violated", exit 71) before the export runs.
+-- So a C caller with nothing to pass gives length 0 and any other address, as Rust and Python do.
+--
 -- `lent-out` takes the buffer's address as an I64, which `lent-at` gives: Stage 3 emits a call
 -- of an imported function that has an effect with each `RawPtr` argument typed i64, which clang
 -- refuses ("defined with type 'ptr' but expected 'i64'"). A call of a pure one is right.
@@ -70,7 +74,7 @@ prim copy-out: I64 -> I64 -> I64 -> [IO] Unit
     ret void
   }
 
--- | Whether the caller lent no memory at all.
+-- | Whether `p` is null, which an export's own pointer never is.
 lent-null: RawPtr U8 -> Bool
 lent-null p = lent-is-null p
 
@@ -104,7 +108,7 @@ count n = if 0 <= n then nat/from-i64 n else 0
 
 -- | A copy of the `len` bytes the caller lent at `p`, each loaded once: whoever else can write that
 -- memory cannot show a check one value of a byte and its use another. Empty when `len` is not
--- positive or `p` is null.
+-- positive.
 lent-bytes: RawPtr U8 -> I64 -> Bytes
 lent-bytes p len =
   if lent-is-null p || len <= 0 then bytes/new 0
@@ -115,7 +119,7 @@ lent-bytes p len =
       if end == len then b else bytes/new 0
 
 -- | `b` written into the `cap` bytes the caller lent at the address `out` when it fits, and its
--- length either way. Address 0, a null buffer, holds nothing, whatever `cap` says.
+-- length either way. Address 0 holds nothing, whatever `cap` says.
 lent-out: Bytes -> I64 -> I64 -> [IO] I64
 lent-out b out cap = do
   let n = bytes/len-i64 b

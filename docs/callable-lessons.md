@@ -16,8 +16,14 @@ to find six. That is why the check exists.
 | `negate` | "no instance for Sub I64" at `0 - code e` | no instance of `Sub` for I64 is in scope | `wrapping-sub-i64 0 (code e)`, from data/machine | cinch-compression; cinch-ml-dsa, by reading |
 | `lent-out` | clang: "defined with type 'ptr' but expected 'i64'" | Stage 3 mistypes a `RawPtr` given to an imported function that has an effect; a pure one, or one of the same module, is right | `lent-out b (lent-at out) cap`. Ours: `route/lent` takes the address | cinch-compression |
 | `symbol` | "reserved foreign export symbol", with no word on what is reserved | the C symbol starts with `cinch_`, `cinch.` or `llvm.` | start it with the library's own letters; callers never see it | cinch-arrow; cinch-ml-dsa, by reading |
+| `reserved` | "the parser cannot model this declaration", at the function's first line, with no word named | a parameter was named `signature`, one of Cinch's own words. With another name it builds and passes | another name: `sig`. The words are in Cinch's reference, chapter 2 | cinch-ml-dsa |
+| none | "a foreign export's type must match its defined function" | an accept-or-refuse function whose export line said plain `I64` | write `{ status: I64 \| status <= 0 }` in both places | cinch-protobuf |
+| none | the build stops because it cannot read an export's parameter names | Python and Rust take the names from the function's first equation | define the function in the file that exports it, at the start of a line, with a plain name for each parameter | by reading; the rule has not been built yet |
+| none | the build refuses a length that is not 64 bits wide | the loaders pass lengths as 64 bits | `I64` for every length and for `cap` | by reading; the rule has not been built yet |
 | `name` | none of the LZ4 and bzip2 cases named a function that exists | callers see the Cinch name, and the cases used the symbol's | give the Cinch function the name callers should type | cinch-compression, by reading |
 | none | the wrapper and the function it wraps have one name; so do functions of two codecs | both are in scope in the exports module | import yours under another: `lz4-block-compress as block-packed` | cinch-compression, by reading |
+| none | "`in` has no matching implicit `let` block" | a `let` value of several lines went on at or left of the column of the name it binds | indent it past the name, or give the value a function of its own | cinch-flatbuffers |
+| none | a refusal written as a bare positive number, `Err _ -> 13` | the code for a refusal is negative, which `refused 13` makes. Found by eye before a build, so what the compiler says is not known, and `lint.py` says nothing | `refused 13` | cinch-flatbuffers |
 | none | a recursive function is refused | Cinch wants to know that it ends | `#[decreases(...)]`, or `#[diverges]` where you make no claim | a test program of cinch-flatbuffers |
 
 ## In the cases
@@ -30,6 +36,12 @@ to find six. That is why the check exists.
 | none | a "damaged" file that was still valid: its last byte cut off | the format does not need that byte | check each damaged input with another implementation, and that it is refused | cinch-flatbuffers |
 | none | another library disagrees, and neither is broken: Python's bz2 gives nothing for empty input, python-snappy accepts an empty framed stream | each chose where the format says otherwise or says nothing | follow the format, and say so in the cases | cinch-compression |
 
+## In the caller's program
+
+| What was seen | Why | Fix |
+| --- | --- | --- |
+| a Python caller passed a file's name, and its letters were read as the contents | a `str` was taken for its UTF-8 bytes | Python now refuses a `str` or a path for bytes. Name a parameter that takes text `text` or `name`, or end it so, and one that takes a file's path `path` |
+
 ## In the packages
 
 | lint | What was seen | Why | Fix | Met in |
@@ -39,15 +51,15 @@ to find six. That is why the check exists.
 
 ## In our tools
 
-All but the last were seen in cinch-compression's runs; the last was found by reading. The fix for
-the crate that cargo took for an old one has not run yet.
+All but the last were seen in cinch-compression's runs, and the second in cinch-arrow's too; the last was
+found by reading.
 
 | What was seen | Why | What changed |
 | --- | --- | --- |
 | "missing source module or checked interface: route/lent" | `cinch-project` offered `route/` only to programs that call Rust or Python | a library's build finds it too. If you still see it, your `cinch-project` is older than the `project/` beside it: build it again |
-| the first build of a library stops at a memory limit of 3 GB, after "built (link skipped)" | probably because it also compiles the standard library for a shared library; not measured | nothing. 4 GB was enough ([callable.md](callable.md), step 8) |
+| the first build of a library stops at a memory limit of 3 GB, after "built (link skipped)" | that build also compiles the standard library for a shared library. Measured with a library of one tiny function: 434 of its 444 seconds, and one process of 2.5 GB beside the driver's 1 GB. The next build took 7 seconds. cinch-ml-dsa's was killed at 2 GB and at 3 GB, where one clang held 1.9 GB, and passed with 4 GB on one core. cinch-flatbuffers' `run.py exports`, which builds both packages, was stopped at 3 GB and passed with 6 GB; its peak was not measured | nothing yet. 4 GB is enough, and keeping the output directory avoids the repeat ([callable.md](callable.md), step 8). Splitting your module does not help |
 | the crate does not link: "undefined symbol: cinch_compression_leak_check" | the library was cut to what its exports reach, and only Rust calls that function | `publish.py` keeps every function the loaders call |
 | a program built against the new crate did not know a name the new crate has (E0599) | `cargo package` gives every file one fixed date, so cargo took the new macro crate for the one it had built. By reasoning, it could also have passed a broken crate | the maintainers' runner dates the unpacked files afresh. Do the same if you build against them twice in one target directory |
 | packages would lack the licences of the Cinch libraries compiled in | nothing gathered them | `CINCH_PACKAGE_CREDITS` ([callable.md](callable.md), step 7) |
 
-Two more are open, and are in [gaps.md](gaps.md) as g11 and g12.
+One more is open: [gaps.md](gaps.md), g11.

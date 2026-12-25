@@ -6,6 +6,26 @@ driver hands the program's modules to upstream's `cinch-bootstrap` crate, which 
 and links the result. `src/main.rs` opens with the full command line; this file says what a
 build gives and what a caller keeps.
 
+## Builds side by side
+
+Builds into one `--out` at the same time do not meet. The first works in OUT itself, where it
+reuses what the last build left (`OUT/pass`: an unchanged program is not compiled again). One that
+starts while another works there gets a directory of its own under `OUT/.work`, says so in one
+line, and reuses only the shared cache, so its entry, and the bridge of an import route, are built from nothing.
+
+- **Finished files take their names by rename**: the program, the libraries with their manifest,
+  the wheel. A reader sees a whole file, and the last build to finish has the name.
+- **`--run` runs the copy this build made**, from a directory under `OUT/.work`, not `OUT/<stem>`.
+- **`OUT/pass` is the last build's that worked in OUT itself.** `--keep` and `--compile-only` are
+  asked for what is there, so they wait for that place, and say so. **A step that reads `OUT/pass`
+  after a build passes `--keep`, or has OUT to itself.**
+- **A step that starts `OUT/<stem>` itself**, or loads the library, after the driver has ended
+  needs an OUT of its own if another run may build the same name meanwhile.
+- **What stays behind:** a build removes its directory when it or its program ends, also after a
+  failure. A killed one leaves it, and the next build into OUT removes it; a directory in use
+  is locked and never taken. The empty lock files in
+  `OUT/.work` stay.
+
 ## Library mode
 
 ```bash
@@ -45,8 +65,12 @@ What the build does:
   own IR (`library.ll`, beside it) with both words zero, so every caller takes the ordinary
   call, which is what the seed's codegen does itself for a `--shared` build. The copy is
   compiled once per provider object (3.5 minutes on cincha), as the seed assembles it
-  (`-O2`, a section per unit) but position-independent, and kept in `OUT/base` by the
-  object's hash. The shared link never says `-z notext`, so a text relocation would fail it.
+  (`-O2`, a section per unit) but position-independent, and kept in `library-pic/` of the
+  shared cache (`CINCH_SHARED_CACHE`), or of OUT without one, by the object's hash, clang's
+  version and its arguments. Whoever can write that cache can replace the copy, as they can
+  the compiler's own objects there, so a package for release is built without
+  `CINCH_SHARED_CACHE` and makes its own. The shared link never says `-z notext`, so a text relocation
+  would fail it.
 - **A constructor tells the runtime the program counts references**
   (`src/library-init.ll`, an `llvm.global_ctors` entry calling `cinch_reclaim_enable`, made an
   object by llc: no C), the first thing a generated

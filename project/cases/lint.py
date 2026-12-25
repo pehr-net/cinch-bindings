@@ -14,6 +14,7 @@ when it was met, under the rule's name. A fault cannot build, or cannot pass:
 
     symbol     a C symbol Stage 3 reserves
     import     a type's constructors imported as `T (..)`
+    reserved   a parameter of an export named by one of Cinch's own words
     lent-out   the output buffer handed to route/lent's `lent-out` as a pointer, not an address
     form       a case that is not in the form check.py reads
     name       a case calls a function the library does not have under that name
@@ -53,6 +54,12 @@ NO_PARAMETER = ('()', 'Unit')
 ANSWERS = ({'output_len', 'output_sha256'}, {'returns'}, {'error'}, {'accepted'})
 STATUS = re.compile(r'(?:\[[^]]*\]\s*)?\{\s*status\s*:')
 WARNINGS = ('negate', 'uncovered', 'unused', 'notice')
+# Cinch's reserved words (its reference, chapter 2, "Identifiers and keywords"); no value may have such a name.
+RESERVED = frozenset('''
+as codata data effect export import infix infixl infixr instance module opaque signature type
+case do else handle if in let letrec of resume return then where with
+corec erased forall law own proof spec to
+ccall component fact foreign meta prim target'''.split())
 LICENCE = re.compile(r'(LICEN[CS]E|NOTICE|COPYING)', re.IGNORECASE)
 
 
@@ -91,6 +98,7 @@ class Export:
         self.status = bool(STATUS.match(declared.rsplit('->', 1)[-1].strip()))   # accepted or refused, nothing else
         params = [p for p in params if p not in NO_PARAMETER]
         names = names if len(names) >= len(params) else [f'a{i}' for i in range(len(params))]
+        self.reserved = [n for n in names if n in RESERVED]
         self.args, self.lends, i = [], False, 0   # args: (name, 'bytes', an integer type, or another)
         while i < len(params):
             pointer = params[i] == 'RawPtr U8' and params[i + 1:i + 2] and params[i + 1] in INTEGERS and params[i + 1] != 'Bool'
@@ -131,6 +139,8 @@ def module_faults(path, lines, found):
         if e.symbol.startswith(('llvm.', 'cinch.')) or (e.symbol.startswith('cinch_') and not e.symbol.startswith('cinch_export_')):
             yield (f'symbol {path}:{e.line}: Stage 3 reserves the prefix of "{e.symbol}"; give it one of the library\'s own '
                    f'(callers in Rust and Python see `{e.name}`, not the symbol)')
+        for word in e.reserved:
+            yield f'reserved {path}:{e.line}: `{word}` is one of Cinch\'s own words, so no parameter of `{e.name}` can have it; choose another name'
     # A call's arguments may stand on the indented lines after it.
     for n, line in enumerate(lines, 1):
         code = code_of(line)

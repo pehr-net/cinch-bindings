@@ -1,0 +1,16 @@
+schema = 2
+name = "example/cinch-hexcodec"
+version = "0.1.0"
+description = "Hexadecimal text to bytes and back, written in Cinch"
+license = "Apache-2.0"
+license-file = "LICENSE"
+modules = [{ path = "cinch-hexcodec.cinch" }]
+
+[publish]
+readme = "README.md"
+notices = []
+authors = ["Your Name"]
+repository = "https://example.org/cinch-hexcodec"
+keywords = ["hex", "cinch"]
+categories = ["encoding"]
+requires-python = ">=3.9"

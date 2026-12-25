@@ -82,6 +82,9 @@ class Lint(unittest.TestCase):
         self.one('negate', 'codec.cinch:7: ', module=MODULE.replace('wrapping-sub-i64 0 c', '0 - c'))
         self.assertEqual(self.found(module=MODULE.replace('wrapping-sub-i64 0 c', '10 - c')), [])
 
+    def test_reserved(self):
+        self.one('reserved', '`signature` is one of', module=MODULE.replace('unpack input', 'unpack signature'))
+
     def test_form(self):
         old = {'name': 'old', 'export': 'unpack', 'input': 'a.bin', 'args': [-1], 'error': 1}
         self.one('form', '(and 1 more) the bytes go in `args`', cases=[*GOOD, old, {**old, 'name': 'older'}])
