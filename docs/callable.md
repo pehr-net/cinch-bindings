@@ -292,11 +292,12 @@ lines are not enough.
 ```
 
 The wheel is in `OUT/wheels/`. The first build into a new OUT also compiles the whole standard library for
-a shared library: about seven minutes on one core, and the only step that needs 4 GB of memory. The next
-takes seconds, so keep OUT.
+a shared library: measured with one small export, 354 seconds and 3.46 GB of memory, so allow 4 GB. The
+next, with the same cache, took 6 seconds and 1.24 GB, so keep OUT.
 
 **Then the packages:** the same command with `--make-pypi OUT/pypi --make-cargo OUT/cargo` in place of
-`--route python`. The wheel is in `OUT/pypi/dist/`. Test these, not the build tree, as a user would meet
+`--route python`. The wheel is in `OUT/pypi/dist/`. For the example,
+examples/hexcodec, the wheel is 294,288 bytes and the crate 344,497. Test these, not the build tree, as a user would meet
 them:
 
 - a. **Python:** a new virtual environment holding only the wheel, then
