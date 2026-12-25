@@ -197,6 +197,11 @@ PyPI and crates.io are the entry's stem, as the routes name them (`cinch-arrow`,
 | `[publish] classifiers` | `classifiers` (licence classifiers excepted) | |
 | `[publish] requires-python` | `requires-python` (`>=3.9`, the loader's) | |
 
+**What a package carries for other Cinch packages compiled in.** Their licence and notice files,
+whole, at the end of THIRD-PARTY-NOTICES.md: `CINCH_PACKAGE_CREDITS` names a directory holding one
+directory of such files per package (cinch-ports' kit fills it). The `license` expression is still
+the library's own to state: a package under other terms adds them there.
+
 **What every package carries besides its own code.** The library links Cinch's runtime and
 standard library (Apache-2.0 WITH LLVM-exception), Rust's standard library and its
 dependencies (offered under MIT OR Apache-2.0 and the like) and compiler-rt's builtins, so
