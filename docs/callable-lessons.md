@@ -42,6 +42,24 @@ to find six. That is why the check exists.
 | --- | --- | --- |
 | a Python caller passed a file's name, and its letters were read as the contents | a `str` was taken for its UTF-8 bytes | Python now refuses a `str` or a path for bytes. Name a parameter that takes text `text` or `name`, or end it so, and one that takes a file's path `path` |
 
+## On the caller's stack
+
+A program of ours hides both of these: it runs on 1 GiB of stack that the runtime reserves, whatever
+`ulimit -s` says. `CINCH_STACK_SIZE=2M` gives it what a thread of Rust's has, and running out is exit 73. So
+run the conformance program that way, on an input of millions of the format's smallest items.
+
+| What was seen | Why | Fix | Met in |
+| --- | --- | --- | --- |
+| 12 KB of the smallest fields ended a process with 2 MiB of stack, in a loop whose every call to itself was a last call | it had five such calls, alike but for the last argument, and they were compiled into one of a partly applied function, called through a helper: 352 bytes of stack a field. When that happens is not known. Small loops of the same form, with five calls, a nested call, a precondition and nine parameters, run in 256 KiB | choose what differs first, `let next = case ... in`, and make one last call. 8 MiB of input then passes | cinch-protobuf |
+| `list/append` of 200,000 elements needs between 8 and 16 MiB | it calls itself for each element, about 48 bytes each | build the list newest first, and turn it round in a loop | cinch-protobuf; a test program |
+
+Reading the source does not find the first one, nor does looking for functions that call themselves,
+since the call goes through the helper. The run above does, and so does a backtrace.
+
+The library itself is held to it by a long route case: an export that reads or writes a sequence has one of
+about a million bytes of the format's smallest items, answered by another implementation (cinch-ports'
+README, x2). The `exports` step runs it on 2 MiB.
+
 ## In the packages
 
 | lint | What was seen | Why | Fix | Met in |
