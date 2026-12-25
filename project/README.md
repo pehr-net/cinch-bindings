@@ -47,7 +47,9 @@ What the build does:
   compiled once per provider object (3.5 minutes on cincha), as the seed assembles it
   (`-O2`, a section per unit) but position-independent, and kept in `library-pic/` of the
   shared cache (`CINCH_SHARED_CACHE`), or of OUT without one, by the object's hash, clang's
-  version and its arguments. The shared link never says `-z notext`, so a text relocation
+  version and its arguments. Whoever can write that cache can replace the copy, as they can
+  the compiler's own objects there, so a package for release is built without
+  `CINCH_SHARED_CACHE` and makes its own. The shared link never says `-z notext`, so a text relocation
   would fail it.
 - **A constructor tells the runtime the program counts references**
   (`src/library-init.ll`, an `llvm.global_ctors` entry calling `cinch_reclaim_enable`, made an
