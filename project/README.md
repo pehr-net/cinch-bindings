@@ -425,8 +425,8 @@ function is refused by rustc, so it is called through a safe function of a crate
 - **Python is CPython, embedded** (pyo3), started at the first Python call; a name is
   resolved at its first call (the longest prefix that imports as a module, then attributes)
   and kept. Packages are those installed beside the interpreter: on the VMs, Debian's.
-- **`route/held` joins the program's sources** from `route/cinch`, after the program's own
-  root.
+- **The route's modules join the program's sources** from `route/cinch`, after the program's
+  own root: `route/held` for an import route, `route/lent` for a library's exports.
 - **The driver's route sources must be the run's.** The driver reads `route/` from where it
   was built, while a crates manifest under the root reaches `project/route/bridge.rs` there.
   So when the root holds a `project/route/` that is not the driver's own, the two must hold
