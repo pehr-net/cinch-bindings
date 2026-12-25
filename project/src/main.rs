@@ -14,6 +14,7 @@
 //!
 //!     cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]...
 //!                   [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports]
+//!                   [--compile-only]
 //!                   [--lib shared|static]... [--route ROUTE]... [--package-version V]
 //!                   [--crates DIR] [--make-pypi DIR] [--make-cargo DIR] [--make-prefix DIR] [--prefix-libdir REL]
 //!                   ENTRY [--run [-- ARGS...]]
@@ -71,6 +72,9 @@
 //! `LTO_LINK`), so a small function one module exports inlines into its callers as it would
 //! inside one module. Stage 3 compiles a module at a time and otherwise leaves every call
 //! between a program's modules out of line. `--no-lto` links plain objects, to measure.
+//!
+//! `--compile-only` stops once every module is an object (with `--lib` or a `--route`, position-independent,
+//! and with the exports read as a library's are): nothing is linked, packed or run.
 mod describe;
 mod exports;
 mod route;
@@ -105,6 +109,7 @@ struct Args {
     lto: bool,
     #[cfg_attr(not(feature = "scalar-imports"), allow(dead_code))]
     scalar_imports: bool,
+    compile_only: bool,
     libs: Vec<Lib>,
     wheel: bool,
     package_version: String,
@@ -124,7 +129,7 @@ enum Lib {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--lib shared|static]... [--route rust|python|crates|pypi|exports|imports|all]... [--package-version V] [--crates DIR] [--make-pypi DIR] [--make-cargo DIR] [--make-prefix DIR] [--prefix-libdir REL] ENTRY [--run [-- ARGS...]]");
+    eprintln!("usage: cinch-project --stage DIR --root DIR --out DIR [--opt N] [--jobs N] [--link ARG]... [--clang-flag ARG]... [--keep] [--no-lto] [--no-scalar-imports] [--compile-only] [--lib shared|static]... [--route rust|python|crates|pypi|exports|imports|all]... [--package-version V] [--crates DIR] [--make-pypi DIR] [--make-cargo DIR] [--make-prefix DIR] [--prefix-libdir REL] ENTRY [--run [-- ARGS...]]");
     process::exit(2)
 }
 
@@ -136,6 +141,7 @@ fn parse_args() -> Args {
     let mut keep = false;
     let mut lto = true;
     let mut scalar_imports = true;
+    let mut compile_only = false;
     let (mut libs, mut wheel, mut package_version) = (vec![], false, "0.0.0".to_owned());
     let (mut routes, mut crates) = (route::Routes::default(), None);
     let (mut make_pypi, mut make_cargo, mut make_prefix, mut prefix_libdir) = (None, None, None, None);
@@ -153,6 +159,7 @@ fn parse_args() -> Args {
             "--keep" => keep = true,
             "--no-lto" => lto = false,
             "--no-scalar-imports" => scalar_imports = false,
+            "--compile-only" => compile_only = true,
             "--lib" => libs.push(match value().as_str() {
                 "shared" => Lib::Shared,
                 "static" => Lib::Static,
@@ -202,8 +209,8 @@ fn parse_args() -> Args {
     libs.sort_by_key(|l| *l as u8);
     libs.dedup();
     match (stage, root, out, entry) {
-        (Some(stage), Some(root), Some(out), Some(entry)) if !(run && !libs.is_empty()) => Args {
-            stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, libs, wheel, package_version, routes,
+        (Some(stage), Some(root), Some(out), Some(entry)) if !(run && (compile_only || !libs.is_empty())) => Args {
+            stage, root, out, entry, opt, jobs, run, link, clang_flag, keep, lto, scalar_imports, compile_only, libs, wheel, package_version, routes,
             crates, make_pypi, make_cargo, make_prefix, prefix_libdir, program_args,
         },
         _ => usage(),
@@ -309,6 +316,8 @@ fn build(a: &Args) -> Result<PathBuf, String> {
         true => route::bridge(a.routes, a.crates.as_deref(), &files_sources, &out, entry_stem(&entry))?,
         false => vec![],
     };
+    // Read before anything compiles, so an export no loader could bind safely stops the run here.
+    let exported = if a.libs.is_empty() { vec![] } else { exports::exports(&files_sources)? };
     let modules = files.len();
     let graph = module_build::module_graph(files)?;
     let shared = bootstrap::resolve_shared_cache();
@@ -343,7 +352,7 @@ fn build(a: &Args) -> Result<PathBuf, String> {
             compare_modules: None,
             compare_main_ir: None,
             target_triple: None,
-            skip_link: !a.libs.is_empty(),
+            skip_link: a.compile_only || !a.libs.is_empty(),
             link_flags: lto
                 .iter()
                 .flat_map(|level| LTO_LINK.iter().map(|f| f.to_string()).chain([format!("-O{level}")]))
@@ -353,13 +362,17 @@ fn build(a: &Args) -> Result<PathBuf, String> {
                 .collect(),
         },
     )?;
+    if a.compile_only {
+        eprintln!("cinch-project: {stem}: {modules} modules compiled, nothing linked (--compile-only)");
+        return Ok(out);
+    }
     let exe = if a.libs.is_empty() {
         let exe = out.join(stem);
         fs::copy(&pass.executable, &exe).map_err(|e| format!("copy executable: {e}"))?;
         exe
     } else {
         let base = Pic { object: &object, sha: &object_sha, target: &target };
-        link_library(a, &out, &root, &runtime, &base, lto, stem, &exports::exports(&files_sources)?, &route_links)?
+        link_library(a, &out, &root, &runtime, &base, lto, stem, &exported, &route_links)?
     };
     eprintln!(
         "cinch-project: {stem}: {modules} modules ({} base), {} compiled, {} reused, {:.1} s -> {}",

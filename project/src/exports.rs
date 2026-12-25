@@ -299,3 +299,52 @@ pub fn manifest(stem: &str, files: &[(&str, String)], exports: &[Export]) -> Jso
     }
     doc
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(files: &[&str]) -> Result<Vec<Export>, String> {
+        exports(&files.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    const SIGNATURE: &str = "RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> [IO] I64";
+
+    fn module(equation: &str, signature: &str) -> String {
+        format!("f: {signature}\n{equation}\n\nforeign export ccall \"x_f\" f: {signature}\n")
+    }
+
+    #[test]
+    fn a_buffer_to_write_is_told_from_one_to_read() {
+        let e = read(&[&module("f data len out cap = 0", SIGNATURE)]).unwrap();
+        assert_eq!(e[0].args.iter().map(|a| (a.name.as_str(), a.kind)).collect::<Vec<_>>(), [("data", "bytes"), ("out", "out")]);
+    }
+
+    #[test]
+    fn names_come_from_the_exporting_file_alone() {
+        let e = read(&["f a b c d = 0\n", &module("f data len out cap = 0", SIGNATURE)]).unwrap();
+        assert_eq!(e[0].args[1].kind, "out");
+    }
+
+    #[test]
+    fn names_that_cannot_be_read_stop_the_build() {
+        for equation in ["f (Pair a b) len out cap = 0", "f data len =\n  g", "  f data len out cap = 0", ""] {
+            assert!(read(&[&module(equation, SIGNATURE)]).is_err(), "{equation}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_length_or_another_answer_stops_the_build() {
+        assert!(read(&[&module("f data len = 0", "RawPtr U8 -> U32 -> I64")]).is_err());
+        assert!(read(&[&module("f out cap = 0", "RawPtr U8 -> I64 -> [IO] I32")]).is_err());
+        assert!(read(&[&module("f data len = 0", "RawPtr U8 -> U64 -> I64")]).is_ok());
+    }
+
+    #[test]
+    fn a_status_is_an_i64() {
+        let of = |ty: &str| read(&[&module("f data len = 0", &format!("RawPtr U8 -> I64 -> {ty}"))]).unwrap()[0].status;
+        assert!(of("{ status: I64 | status <= 0 }"));
+        assert!(!of("{ status: I32 | status <= 0 }"));
+        assert!(!of("{ n: I64 | n <= 0 }"));
+    }
+}
