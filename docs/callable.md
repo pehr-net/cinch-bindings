@@ -77,7 +77,9 @@ foreign export ccall "cc_gzip_decompress" gzip-decompress: RawPtr U8 -> I64 -> I
   `import lz4/compress (lz4-block-compress as block-packed)`.
 
 The module `route/lent`, which `cinch-project` supplies, is the only unsafe code involved:
-`lent-bytes` copies a caller's bytes in, and `lent-out` writes the answer.
+`lent-bytes` copies a caller's bytes in, and `lent-out` writes the answer. A C caller with nothing
+to pass gives length 0 and any address that is not null: a null pointer ends the process before
+your function runs. The Rust and Python loaders never pass one.
 
 ### Bytes in, a number out (*untested*)
 
