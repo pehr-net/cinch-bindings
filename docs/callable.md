@@ -1,7 +1,13 @@
 # Making a Cinch library callable from Rust and Python
 
-You have a library written in Cinch, and want a Rust program to add it with `cargo add` and a
-Python program with `pip install`, neither needing a Cinch compiler. You write three things:
+You have a library written in Cinch, and want Rust and Python programs to use it with no Cinch
+compiler of their own. At the end of this page you have a crate and a wheel, tested as a user would
+meet them, that you can install from disk. Putting them on crates.io and PyPI, so that `cargo add`
+and `pip install` find them, is a separate step
+([project/README.md](../project/README.md), "Publishing to PyPI and crates.io").
+
+They run on Linux on x86-64, with Python 3.9 or later or Rust 1.85 or later. A library built on Ubuntu
+26.04 needs glibc 2.39, so a distribution of 2024 or later. You write three things:
 
 - a. **an exports module**, one Cinch file naming the functions a caller gets;
 - b. **cases**, inputs with the answer each must give, run from both languages;
@@ -13,9 +19,22 @@ ordinary functions of them. [project/README.md](../project/README.md) is the ref
 of that. This page is the order to do things in, with an example of each kind of function, and
 [callable-lessons.md](callable-lessons.md) lists what went wrong for others.
 
-The examples are taken from libraries made callable this way, shortened where `...` says so. The
-forms marked *untested* have not yet passed their cases from either language. The others have, on
-plain Cinch, from both, with nothing leaked: cinch-compression's 14 functions, in 94 cases.
+**[examples/hexcodec](../examples/hexcodec/) is a whole library to copy**: its exports module with
+every import, its cases and its `package.toml`, for the three commonest kinds of function. It has not
+been built yet.
+
+The other examples are fragments of real libraries, and leave out the functions they call. The forms
+marked *untested* have not yet passed their cases from either language. The others have, on plain Cinch,
+from both, with nothing leaked: cinch-compression's 14 functions over five formats, in 94 cases, and
+cinch-protobuf's `validate`.
+
+**Lay it out** with three checkouts side by side; the commands below are run from your library's root:
+
+```text
+work/cinch-stage3      upstream's Cinch, where Stage 3 is built
+work/cinch-bindings    this repository
+work/your-library
+```
 
 ## 1. Choose the functions
 
@@ -30,6 +49,8 @@ plain Cinch, from both, with nothing leaked: cinch-compression's 14 functions, i
 - d. Make each call whole: all the input in, all the answer out. There is no streaming, and
   nothing is kept between calls. A key or a schema given each time is copied and read each time,
   so say so on the package's page if that is slow.
+- e. The input is copied in and the answer out, a byte at a time. For a function that does little to
+  each byte, the copy may cost more than the work: measure it before you promise speed.
 
 ## 2. Write the exports module
 
@@ -50,7 +71,8 @@ foreign export ccall "cc_gzip_decompress" gzip-decompress: RawPtr U8 -> I64 -> I
 - d. **`out` and `cap` are a buffer the loader lends for the answer.** They are recognised by
   those two names, and the caller never sees them.
 - e. **Parameter names are read from the function's first equation**, so write plain names there,
-  with `out` and `cap` last. If they go unrecognised, callers see two more arguments.
+  with `out` and `cap` last. If they go unrecognised, callers see two more arguments. Cinch's own words
+  cannot be names: `signature`, `data`, `type`, `to` and `target` are the easy ones to reach for.
 - f. **If your own function already has the public name**, import it under another:
   `import lz4/compress (lz4-block-compress as block-packed)`.
 
@@ -97,25 +119,33 @@ The function returns one number, `n`, and the loaders do the rest:
 | over `cap` | nothing written; `n` bytes are needed | calls again with that much room | the same |
 | negative | refused, with code `-n` | raises `CinchError`, its `code` set | `Err(Error { code })` |
 
-`lent-out` gives the first two rows by itself. The buffer starts at four times the input's length
+`lent-out` gives the first two rows by itself. It takes the buffer's address, which `lent-at` gives,
+because Stage 3 passes a pointer wrongly to an imported function that has an effect
+([callable-lessons.md](callable-lessons.md), `lent-out`). The buffer starts at four times the input's length
 and 256 bytes, so an answer longer than that costs a second run of the whole function
 ([gaps.md](gaps.md), g11).
 
-### Accept or refuse (*untested*)
+### Accept or refuse
 
 From cinch-protobuf, whether bytes are a message of a given type:
 
 ```cinch
-validate input len set set-len name name-len out cap =
+validate: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> { status: I64 | status <= 0 }
+validate input len set set-len name name-len =
   case read (lent-bytes input len) (lent-bytes set set-len) (lent-bytes name name-len) of
-    Refused e -> wrapping-sub-i64 0 e
+    Refused e -> refused e
     Got _ _ -> 0
+
+foreign export ccall "cpb_validate" validate: RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> RawPtr U8 -> I64 -> { status: I64 | status <= 0 }
 ```
 
-`out` and `cap` are there although nothing is ever written: they are what tells the loaders that
-a negative number is a refusal, to be raised or returned as `Err`. Success is an empty byte
-string. Give a signature check this form and not a number to test: then a caller who ignores the
-result cannot take a bad signature for a good one.
+The result type is what tells the loaders that a number below 0 is a refusal. Write it the same in both
+places: a plain `I64` on the export line is refused. There is no `out` or `cap`. `refused`, from
+`route/lent`, makes the status from a code. Python gives `None` or raises, Rust `Ok(())` or `Err`, and
+a case says `"accepted": true` or gives its `error`.
+
+Give a signature check this form and not a number to test: then a caller who ignores the result
+cannot take a bad signature for a good one.
 
 ### A text (*untested*)
 
@@ -190,12 +220,13 @@ One directory, with `cases.json` and the files it names:
 {"cases": [
   {"name": "gzip/text", "export": "gzip_decompress", "args": [{"file": "text.gz"}, -1], "output_len": 195018, "output_sha256": "be4a..."},
   {"name": "gzip/cut", "export": "gzip_decompress", "args": [{"file": "cut.gz"}, -1], "error": 2},
-  {"name": "check/file", "export": "check", "args": [{"file": "file.bin"}], "returns": 0}
+  {"name": "check/file", "export": "check", "args": [{"file": "file.bin"}], "returns": 0},
+  {"name": "validate/good", "export": "validate", "args": [{"file": "a.pb"}, {"file": "set.pb"}, {"hex": "612e42"}], "accepted": true}
 ]}
 ```
 
 An argument is a file's bytes, `{"hex": "00ff"}`, or an integer, true or false; an answer is one
-of the three shown. [project/cases/check.py](../project/cases/check.py) says the rest.
+of the four shown. [project/cases/check.py](../project/cases/check.py) says the rest.
 
 - a. Take the expected answers from another implementation or from the format's own description,
   never from your library's output. Say in the file which. If your function writes a format, have
@@ -209,7 +240,7 @@ of the three shown. [project/cases/check.py](../project/cases/check.py) says the
 ## 6. Look for the known mistakes
 
 ```bash
-python3 project/cases/lint.py cinch-compression.cinch conformance/routes
+python3 ../cinch-bindings/project/cases/lint.py cinch-compression.cinch conformance/routes
 ```
 
 It takes well under a second, needs only Python, and reports mistakes that have each cost
@@ -220,6 +251,7 @@ meant. It is not a type checker: a clean run does not say that the library build
 
 `package.toml` is Cinch's own manifest, with a `[publish]` table for what PyPI and crates.io ask
 ([project/README.md](../project/README.md), "Publishing to PyPI and crates.io").
+[examples/hexcodec/package.toml](../examples/hexcodec/package.toml) is a short one to start from.
 
 - a. **Your own licence** goes in `license`, as an SPDX expression, and `license-file`.
 - b. **What you followed or copied.** If your code follows another project's source, that
@@ -228,28 +260,43 @@ meant. It is not a type checker: a clean run does not say that the library build
   `Apache-2.0 AND bzip2-1.0.6`. Code written from a specification alone owes no licence, and the
   NOTICE should say that it was; compare it with the comment at the top of each module.
 - c. **Other Cinch packages you compile in.** Put each one's licence and NOTICE in a directory
-  named for it, and name the directory that holds them in `CINCH_PACKAGE_CREDITS`.
+  named for it, `credits/cinch-unicode/LICENSE` say, and set `CINCH_PACKAGE_CREDITS=credits` for the
+  build of step 8.
 - d. **The runtime and the standard library** are credited for you.
 - e. **The package's page** (`readme`) is for someone who has never heard of Cinch: what the
   functions do, one call in each language, the codes, the limits, and which systems it runs on.
 
 ## 8. Build, install, and test what you would publish
 
+**Build the tools once.** Stage 3 is Cinch's own compiler, built from source as upstream's README says
+(Rust, Python 3 and clang 19 or later); `cinch-project` is a small Rust program that uses that tree:
+
 ```bash
-cinch-project --stage STAGE --root . --out OUT --opt 2 \
-  --make-pypi OUT/pypi --make-cargo OUT/cargo cinch-compression.cinch
+(cd ../cinch-stage3 && tooling/bootstrap.sh build --stage 3)
+cargo build --release --manifest-path ../cinch-bindings/project/Cargo.toml
 ```
 
-STAGE is a built Stage 3. Build `cinch-project` from the same checkout of this repository as the
-rest: an older one does not find the newer `route/` modules. Give the first build 4 GB of memory:
-one stopped at 3 GB, probably because it also compiles the standard library for a shared library.
+Build `cinch-project` again whenever you update this repository: an older one does not find newer
+`route/` modules. The maintainers run both steps through scripts of their own, so tell us if these two
+lines are not enough.
 
-The first time, build with `--route python` alone and run the cases against that wheel: it is the
-shorter way to a first mistake. Then test the packages, not the build tree, as a user would meet
+**Then a wheel alone**, the shorter way to a first mistake:
+
+```bash
+../cinch-bindings/project/target/release/cinch-project --stage ../cinch-stage3/build/bootstrap/stage3 \
+  --root . --out OUT --opt 2 --route python cinch-compression.cinch
+```
+
+The wheel is in `OUT/wheels/`. The first build into a new OUT also compiles the whole standard library for
+a shared library: about seven minutes on one core, and the only step that needs 4 GB of memory. The next
+takes seconds, so keep OUT.
+
+**Then the packages:** the same command with `--make-pypi OUT/pypi --make-cargo OUT/cargo` in place of
+`--route python`. The wheel is in `OUT/pypi/dist/`. Test these, not the build tree, as a user would meet
 them:
 
 - a. **Python:** a new virtual environment holding only the wheel, then
-  `CINCH_LEAK_CHECK=1 python project/cases/check.py cinch_compression conformance/routes`.
+  `CINCH_LEAK_CHECK=1 python ../cinch-bindings/project/cases/check.py cinch_compression conformance/routes`.
 - b. **Rust:** a new crate depending on the unpacked `.crate` files, whose `main.rs` is
   [project/cases/check.rs](../project/cases/check.rs), run with the same directory and setting.
   Its first lines name what it depends on.
