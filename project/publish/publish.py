@@ -253,8 +253,15 @@ def pypi(a, conf):
         print(f'publish: {w} ({w.stat().st_size} bytes)')
 
 
+def kept(manifest):
+    """Every symbol a loader binds: the exports, and the runtime entry points the manifest names
+    (the leak check, and what reads and releases a `Bytes` result)."""
+    doc = json.loads(manifest.read_text())
+    return [*(e['symbol'] for e in doc['exports']), *doc.get('runtime', {}).values()]
+
+
 def reduce(library, archive, exports):
-    """`archive`, the static `library` cut to what `exports` reach: its one member, the object
+    """`archive`, the static `library` cut to what `exports`, the kept symbols, reach: its one member, the object
     the driver merged with every symbol but the exports local, collected from the exports
     (sections nothing reaches dropped; a constructor's `.init_array` is always kept), then
     stripped of what no caller's link reads. The exports stay global, as the driver left them."""
@@ -282,7 +289,7 @@ def cargo(a, conf):
     prebuilt = crate / 'prebuilt' / a.target
     prebuilt.mkdir(parents=True)
     archive = prebuilt / f'lib{library}.a'
-    reduce(a.library, archive, [e['symbol'] for e in json.loads(a.manifest.read_text())['exports']])
+    reduce(a.library, archive, kept(a.manifest))
     shutil.copyfile(a.manifest, prebuilt / f'lib{library}.exports.json')
     copy_text(a.files / 'rust/build.rs', crate / 'build.rs', 'project/rust/build.rs', '// {}')
     copy_text(a.files / 'rust/lib.rs', crate / 'src/lib.rs', 'project/rust/lib.rs', '// {}')
@@ -328,7 +335,7 @@ def prefix(a, conf):
     (lib / f'lib{name}.so').symlink_to(soname)
     if not a.static:
         fail('prefix: --static names no static library')
-    reduce(a.static, lib / f'lib{name}.a', [e['symbol'] for e in json.loads(a.manifest.read_text())['exports']])
+    reduce(a.static, lib / f'lib{name}.a', kept(a.manifest))
     shutil.copyfile(a.manifest, lib / f'lib{name}.exports.json')
     doc = out / 'share' / 'doc' / a.stem
     doc.mkdir(parents=True)
