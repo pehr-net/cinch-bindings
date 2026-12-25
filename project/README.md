@@ -248,8 +248,8 @@ Cinch tree the repository holds.
 
 The loader gives each function its signature at run time (`help()`, `inspect.signature`, an
 interactive shell's completion), but not to a static checker or an editor's completion,
-which read a `.pyi` stub; a stub is source per library, and whether to write one is a
-decision held for Pehr.
+which read a `.pyi` stub; a stub is source per library, and whether to write one is to be
+decided.
 
 **Every shared library a package carries** is stripped of what no caller's load reads (debug
 information, the static symbol table, the bitcode Rust's standard library embeds) and has the
@@ -320,10 +320,10 @@ consumer again with `CINCH_SYSTEM_LIBRARY=1` against the prefix.
 
 **What is still missing.** A wheel and a static library for each further platform (one
 build per target, as the `prebuilt/<target>/` layout and the wheel tags expect: aarch64,
-musl); type stubs, if Pehr wants them; the licences of a route bridge's crates. None of this
+musl); type stubs, which are to be decided; the licences of a route bridge's crates. None of this
 has been published, and nothing here publishes.
 
-**Publishing, step by step**, for whoever decides to (Pehr, item by item):
+**Publishing, step by step**, each package to be decided on its own:
 
 1. Choose the names: `cinch-arrow` on PyPI and crates.io, and `cinch-exports`, the macro's
    crate, which every Cinch library's crate depends on and which is published once, before
